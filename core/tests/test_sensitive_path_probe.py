@@ -21,6 +21,9 @@ class SensitivePathProbeMiddlewareTests(SimpleTestCase):
             "/phpinfo.php", "/php.php", "/i.php", "/pi.php", "/pinfo.php", "/test.php",
             "/storage/logs/laravel.log", "/appsettings.Production.json",
             "/config/config.js", "/credentials.json", "/secrets.json", "/.gitlab-ci.yml",
+            "/env.development", "/env.dev", "/env.qa", "/randkeyword.PhP7",
+            "/randkeyword.php7.4", "/cgi-bin/.env", "/uploads/shell.php",
+            "/server-status/", "/null", "/null/",
         )
         for path in paths:
             with self.subTest(path=path):

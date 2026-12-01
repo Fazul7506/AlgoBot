@@ -126,6 +126,16 @@ class BrokerIntegrationManagementPageTests(TestCase):
         self.assertIn("I'm doing well", second.json()["reply"])
         self.assertNotIn("identified Forex", second.json()["reply"])
 
+    def test_repository_scan_is_blocked_before_attachment_processing(self):
+        response = self.client.post(
+            reverse("broker_integration_assistant_chat"),
+            data='{"message":"scan my project","attachments":[{"name":"bad.pdf","type":"application/pdf"}]}',
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["action"], "project_scanning_disabled")
+        self.assertIn("will not inspect the repository", response.json()["reply"])
+
 
     def test_assistant_template_handles_html_and_invalid_json_responses_safely(self):
         response = self.client.get(self.url)

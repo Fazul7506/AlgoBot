@@ -2,7 +2,7 @@
 from django.contrib.auth import logout
 from django.http import JsonResponse
 from django.shortcuts import redirect
-from django.urls import reverse
+from django.urls import Resolver404, resolve, reverse
 from django.utils import timezone
 
 from core.models import UserProfile
@@ -31,9 +31,17 @@ class TwoFactorEnforcementMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
-        user = getattr(request, "user", None)
         path = request.path_info or "/"
         exempt = any(path == prefix or path.startswith(prefix) for prefix in self.AUTH_EXEMPT_PATHS)
+        if not exempt:
+            # Unknown URLs are overwhelmingly scanner noise. Do not force a
+            # database-backed session/authentication lookup merely to return
+            # their 404; known application routes still receive normal MFA.
+            try:
+                resolve(path)
+            except Resolver404:
+                return self.get_response(request)
+        user = getattr(request, "user", None)
         if user is not None and user.is_authenticated and not exempt:
             profile = UserProfile.objects.filter(user=user).only("two_factor_enabled").first()
             if (

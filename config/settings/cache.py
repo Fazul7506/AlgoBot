@@ -48,9 +48,15 @@ DJANGO_TESTING = (
     or "test" in sys.argv[1:]
     or Path(sys.argv[0]).name in {"pytest", "py.test"}
 )
-USE_REDIS = False if DJANGO_TESTING else _dotenv_value(
-    "USE_REDIS", "false"
-).strip().lower() in {"1", "true", "yes", "on"}
+IS_PRODUCTION_RUNTIME = (
+    os.getenv("DJANGO_ENV", "").strip().lower() == "production"
+    or os.getenv("RENDER", "").strip().lower() == "true"
+)
+USE_REDIS = False if DJANGO_TESTING else (
+    True
+    if IS_PRODUCTION_RUNTIME
+    else _dotenv_value("USE_REDIS", "false").strip().lower() in {"1", "true", "yes", "on"}
+)
 # One canonical Redis URL prevents service-level Celery aliases from shadowing
 # a corrected TLS endpoint. Broker and result backend intentionally share it.
 CELERY_BROKER_URL = REDIS_URL
@@ -61,9 +67,9 @@ CELERY_RESULT_BACKEND = REDIS_URL
 # consume the entire Redis client budget and take the API down before a view is
 # reached (DRF throttling uses this cache during request initialization).
 try:
-    REDIS_CACHE_MAX_CONNECTIONS = max(1, int(_dotenv_value("REDIS_CACHE_MAX_CONNECTIONS", "1")))
+    REDIS_CACHE_MAX_CONNECTIONS = max(1, int(_dotenv_value("REDIS_CACHE_MAX_CONNECTIONS", "4")))
 except (TypeError, ValueError):
-    REDIS_CACHE_MAX_CONNECTIONS = 2
+    REDIS_CACHE_MAX_CONNECTIONS = 4
 try:
     REDIS_CACHE_HEALTH_CHECK_INTERVAL = max(0, int(_dotenv_value("REDIS_CACHE_HEALTH_CHECK_INTERVAL", "30")))
 except (TypeError, ValueError):

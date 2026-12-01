@@ -48,6 +48,10 @@ CSRF_COOKIE_DOMAIN = deployment_cookie_domain("CSRF_COOKIE_DOMAIN", ".algobot.dp
 WHITENOISE_MANIFEST_STRICT = False
 USE_POSTGRES = True
 USE_REDIS = True
+# Production browser sessions are cached in the shared Redis cache, with the
+# database retained as the durable fallback for cache misses or Redis outages.
+SESSION_ENGINE = "django.contrib.sessions.backends.cached_db"
+SESSION_CACHE_ALIAS = "default"
 # All production transactional email must use Brevo through Django Anymail.
 # No SMTP fallback is supported: fail fast if the provider API key is absent.
 EMAIL_BACKEND = "anymail.backends.brevo.EmailBackend"
