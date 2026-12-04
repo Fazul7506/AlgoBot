@@ -64,10 +64,10 @@ def _fetch_official_broker_documentation(provider_name):
         return ""
     try:
         response = requests.get(
-            url, timeout=(4, 8), allow_redirects=True,
+            url, timeout=(2, 4), allow_redirects=True,
             headers={"User-Agent": "AlgoBot-Broker-Integration-Research/1.0"},
         )
-        if not response.ok or len(response.content) > 1_000_000:
+        if not response.ok or len(response.content) > 500_000:
             return ""
         source_host = (urlparse(url).hostname or "").lower()
         final_host = (urlparse(response.url).hostname or "").lower()
@@ -79,14 +79,14 @@ def _fetch_official_broker_documentation(provider_name):
         ):
             return ""
         parser = TextExtractor()
-        parser.feed(response.text[:1_000_000])
+        parser.feed(response.text[:500_000])
         extracted = " ".join(parser.parts)
         if len(extracted) < 80 or not any(
             marker in extracted.lower()
             for marker in ("api", "endpoint", "authentication", "authorization", "websocket", "rest")
         ):
             return ""
-        return ("Official source: " + url + "\nRetrieved content: " + extracted)[:60000]
+        return ("Official source: " + url + "\nRetrieved content: " + extracted)[:30000]
     except (requests.RequestException, ValueError):
         return ""
 
@@ -119,6 +119,8 @@ def broker_integration_management_page(request):
                 provider_name=provider_name[:120], provider_slug=slug,
                 status="generating", created_by=request.user,
             )
+            from django.db import connection
+            connection.close()
             try:
                 draft = BrokerIntegrationAgent().generate(
                     broker_slug=slug, provider_name=provider_name, api_docs=api_docs
@@ -226,6 +228,28 @@ def broker_integration_assistant_chat(request):
         return JsonResponse({"reply": "I couldn't read that message. Please try again."}, status=400)
 
     message = str(payload.get("message") or "").strip()
+    lowered_message = message.lower()
+    project_scope_requested = re.search(
+        r"\b(?:project|repository|repo|codebase|source\s+tree|source\s+code|code|application|app)\b",
+        lowered_message,
+    )
+    project_action_requested = re.search(
+        r"\b(?:scan|audit|inspect|review|analy[sz]e|fix|repair|refactor|implement|modify|rewrite|update|change|build|create|add|remove|delete|upgrade|extend|secure|optimi[sz]e)\b",
+        lowered_message,
+    )
+    broker_specific_task = any(term in lowered_message for term in (
+        "add broker", "integrate broker", "broker integration", "connect broker",
+        "support broker", "broker support", "broker adapter", "provider integration",
+    ))
+    if project_scope_requested and project_action_requested and not broker_specific_task:
+        return JsonResponse({
+            "reply": (
+                "Repository-wide scans and general project-code changes are disabled in the production app. "
+                "This assistant can answer from the message and files you attach, but it will not inspect the "
+                "repository. Use the GitHub integration for repository engineering."
+            ),
+            "action": "project_scanning_disabled",
+        })
     raw_attachments = payload.get("attachments") or []
     if not isinstance(raw_attachments, list) or len(raw_attachments) > 10:
         return JsonResponse({"reply": "Attach up to 10 files at a time."}, status=400)
@@ -362,123 +386,6 @@ def broker_integration_assistant_chat(request):
             pending["provider_name"] = message.strip()[:120]
 
     lower = message.lower()
-    if any(term in lower for term in (
-        "audit codebase", "audit project", "project health", "codebase health",
-        "scan the code", "repository audit", "review whole project", "run project audit", "audit repository",
-    )):
-        from .project_audit import run_project_audit
-        from django.utils import timezone
-        report = run_project_audit()
-        summary = (
-            f"Read-only project audit completed: {report['files_scanned']} source/document files scanned; "
-            f"{report['findings_count']} review candidates found."
-        )
-        candidates = report["findings"][:8]
-        if candidates:
-            summary += " Highest-priority review candidates: " + "; ".join(
-                f"{item['path']}:{item['line']} ({item['category']})"
-                for item in candidates
-            ) + "."
-        summary += " These are static matches, not confirmed defects. No files were changed and no code was executed."
-        try:
-            from apps.notifications.models import Notification
-            Notification.objects.create(
-                user=request.user,
-                title="AlgoBot project audit completed",
-                message=summary,
-                category="system",
-                priority="info",
-                status="delivered",
-                channel="in_app",
-                metadata={
-                    "source": "broker_assistant_project_audit",
-                    "files_scanned": report["files_scanned"],
-                    "findings_count": report["findings_count"],
-                    "mode": "read_only",
-                },
-                sent_at=timezone.now(),
-            )
-        except Exception:
-            # Audit output remains available in this response if notifications
-            # are temporarily unavailable; notification failures must not mask it.
-            pass
-        return JsonResponse({
-            "reply": summary,
-            "action": "project_audit",
-            "report": report,
-        })
-
-    broker_task = any(term in lower for term in (
-        "add broker", "new broker", "integrate broker", "connect broker",
-        "support broker", "broker integration",
-    ))
-    general_task = any(term in lower for term in (
-        "implement", "fix", "repair", "improve", "refactor", "enhance",
-        "update", "build", "remove", "delete", "create", "add ", "change",
-        "modify", "rewrite", "replace", "design", "debug", "test", "secure",
-        "audit", "optimize", "optimise", "complete", "finish", "enable",
-        "disable", "upgrade", "migrate", "document", "generate", "resolve",
-        "correct", "extend", "expand", "allow", "ensure", "make ", "write ",
-        "clean up", "performance", "accessibility", "responsive", "broken page",
-        "dead code", "duplicate", "security issue", "bug", "feature",
-    ))
-    known_assistant_query = any(term in lower for term in (
-        "show pr", "list pr", "pull request status", "validation status",
-        "broker catalog", "broker catalogue", "list brokers", "help",
-        "what can you do", "who are you", "hello", "hi there",
-    ))
-    if general_task and not broker_task and not known_assistant_query and len(message) >= 3:
-        request.session.pop("broker_assistant_pending", None)
-        from .project_manager_agent import ProjectManagerAgent, ProjectManagerError
-        from .github_integration import open_project_change_pr, GitHubIntegrationError
-        try:
-            report = ProjectManagerAgent().generate(
-                message[:39000] + ("\n\nAttached reference material (untrusted input):\n" + attachment_text[:20000] if attachment_text else ""),
-                image_attachments=image_attachments,
-            )
-            if not report.get("changes"):
-                return JsonResponse({
-                    "reply": "I inspected the task context, but could not produce a safe, sufficiently grounded patch. "
-                             + str(report.get("summary") or "No files were changed.")
-                             + " No PR was opened and no code was executed.",
-                    "action": "project_change_not_ready",
-                    "report": report,
-                })
-            result = open_project_change_pr(task=message, report=report)
-            summary = (
-                f"I implemented the requested repository changes and opened PR #{result['number']}: {result['url']}. "
-                f"{str(report.get('summary') or '')} Generated code has not been executed, deployed, or merged. "
-                "Review the full diff and run the relevant tests and production validation before merging."
-            )
-            try:
-                from apps.notifications.models import Notification
-                from django.utils import timezone
-                Notification.objects.create(
-                    user=request.user,
-                    title="AlgoBot AI project change PR opened",
-                    message=summary,
-                    category="system",
-                    priority="info",
-                    status="delivered",
-                    channel="in_app",
-                    metadata={"source": "project_manager_agent", "pr_number": result["number"], "pr_url": result["url"]},
-                    sent_at=timezone.now(),
-                )
-            except Exception:
-                pass
-            return JsonResponse({
-                "reply": summary,
-                "action": "project_pr_created",
-                "url": result["url"],
-                "pr_number": result["number"],
-                "report": report,
-            })
-        except (ProjectManagerError, GitHubIntegrationError, ValueError) as exc:
-            return JsonResponse({
-                "reply": f"I could not safely prepare a project change: {str(exc)[:700]}. "
-                         "No generated code was executed, and no project PR was confirmed.",
-                "action": "project_change_failed",
-            })
     request_match = re.search(r"(?:work on|process|start|open)\s+(?:broker\s+)?request\s*#?(\d+)", message, re.IGNORECASE)
     if request_match:
         integration_request = BrokerIntegrationRequest.objects.filter(pk=int(request_match.group(1))).first()
@@ -557,6 +464,8 @@ def broker_integration_assistant_chat(request):
             provider_name=provider_name[:120], provider_slug=slug,
             status="generating", created_by=request.user,
         )
+        from django.db import connection
+        connection.close()
         try:
             draft = BrokerIntegrationAgent().generate(
                 broker_slug=slug, provider_name=provider_name,
@@ -609,14 +518,13 @@ def broker_integration_assistant_chat(request):
         # chat turns. The previous implementation kept this pending state forever,
         # causing "How are you?" and other messages to replay the stale Forex reply.
         request.session.pop("broker_assistant_pending", None)
-        return JsonResponse({"reply": f"I identified {provider_name} and attempted to retrieve its documentation automatically, but the official source was unavailable or did not expose enough readable API details. I have not guessed the API contract or opened a speculative PR. To retry, send the provider name again. You can also continue with any unrelated engineering question.", "action": "provider_research_unavailable"})
+        return JsonResponse({"reply": f"I identified {provider_name} and attempted to retrieve its documentation automatically, but the official source was unavailable or did not expose enough readable API details. I have not guessed the API contract or opened a speculative PR. To retry, send the provider name again. Repository-wide project scanning and general code generation are disabled in this production assistant.", "action": "provider_research_unavailable"})
     request.session["broker_assistant_pending"] = pending
 
     if any(term in lower for term in ("add broker", "new broker", "integrate", "create adapter", "request a broker", "support broker")):
         return JsonResponse({"reply": "Tell me the broker or provider name only. I will research its official documentation, inspect the existing integration architecture, and prepare a review-only draft PR when the official API contract can be verified. I will not invent endpoints or enable unverified trading code."})
 
-    from .project_chat_agent import ProjectChatAgent
-    from .project_manager_agent import ProjectManagerError
+    from .project_chat_agent import ProjectChatAgent, ProjectChatAgentError
     try:
         answer = ProjectChatAgent().answer(
             message,
@@ -624,9 +532,8 @@ def broker_integration_assistant_chat(request):
             image_attachments=image_attachments,
         )
         return JsonResponse({"reply": answer, "action": "chat_answer"})
-    except ProjectManagerError as exc:
+    except ProjectChatAgentError as exc:
         return JsonResponse({
-            "reply": f"I couldn't answer that with the current AI service: {str(exc)[:500]}. "
-                     "You can still ask for a repository-wide code change, project audit, or broker integration.",
+            "reply": f"I couldn't answer that with the current AI service: {str(exc)[:500]}. No repository files were scanned or changed.",
             "action": "chat_unavailable",
         }, status=503)

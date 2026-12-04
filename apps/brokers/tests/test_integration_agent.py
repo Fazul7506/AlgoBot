@@ -67,6 +67,10 @@ class BrokerIntegrationAgentTests(SimpleTestCase):
         request_payload = post.call_args.kwargs["json"]
         self.assertFalse(request_payload["store"])
         self.assertNotIn("not-a-real-key", json.dumps(request_payload))
+        prompt = request_payload["input"][0]["content"][0]["text"]
+        self.assertNotIn("<repository_inventory>", prompt)
+        self.assertIn("no repository-wide scan or inventory was performed", prompt)
+        self.assertEqual(post.call_args.kwargs["timeout"], 20)
 
     @patch("apps.brokers.ai_provider_utils.requests.request")
     def test_rejects_unapproved_output_path(self, post):

@@ -11,11 +11,21 @@ class CloudflareTaskDispatchTests(SimpleTestCase):
         self.factory = RequestFactory()
         self.headers = {"HTTP_AUTHORIZATION": "Bearer test-secret"}
 
+    @staticmethod
+    def set_worker_available(celery):
+        celery.control.inspect.return_value.ping.return_value = {
+            "celery@worker-1": {"ok": "pong"}
+        }
+        celery.control.inspect.return_value.active_queues.return_value = {
+            "celery@worker-1": [{"name": "celery"}]
+        }
+
     @patch.dict("os.environ", {"CLOUDFLARE_TASK_DISPATCH_TOKEN": "test-secret"})
     @patch("apps.automation.cloudflare_hooks.cache")
     @patch("apps.automation.cloudflare_hooks.current_app")
     def test_valid_allowlisted_task_is_queued(self, celery, cache):
         cache.add.return_value = True
+        self.set_worker_available(celery)
         celery.send_task.return_value = Mock(id="celery-task-123")
         request = self.factory.post(
             "/api/internal/cloudflare/task-dispatch/",
@@ -37,6 +47,28 @@ class CloudflareTaskDispatchTests(SimpleTestCase):
             queue="celery",
         )
 
+
+    @patch.dict("os.environ", {"CLOUDFLARE_TASK_DISPATCH_TOKEN": "test-secret"})
+    @patch("apps.automation.cloudflare_hooks.cache")
+    @patch("apps.automation.cloudflare_hooks.current_app")
+    def test_dispatch_fails_closed_without_worker_and_does_not_ack_task(self, celery, cache):
+        celery.control.inspect.return_value.ping.return_value = {}
+        request = self.factory.post(
+            "/api/internal/cloudflare/task-dispatch/",
+            data=json.dumps({
+                "schedule_id": "ai-data-health-every-15-minutes",
+                "task": "apps.ai_engine.tasks.check_ai_data_health",
+                "kwargs": {"timeframe": "M1"},
+                "scheduled_minute": 29_999_999,
+            }),
+            content_type="application/json",
+            **self.headers,
+        )
+        response = cloudflare_task_dispatch(request)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(json.loads(response.content)["status"], "celery_worker_unavailable")
+        cache.add.assert_not_called()
+        celery.send_task.assert_not_called()
 
     @patch.dict("os.environ", {"CLOUDFLARE_TASK_DISPATCH_TOKEN": "test-secret"})
     def test_oversized_task_dispatch_payload_is_rejected(self):
@@ -82,6 +114,7 @@ class CloudflareTaskDispatchTests(SimpleTestCase):
     @patch("apps.automation.cloudflare_hooks.current_app")
     def test_queue_redelivery_is_idempotently_accepted(self, celery, cache):
         cache.add.return_value = False
+        self.set_worker_available(celery)
         request = self.factory.post(
             "/api/internal/cloudflare/task-dispatch/",
             data=json.dumps({
@@ -135,6 +168,7 @@ class CloudflareTaskDispatchTests(SimpleTestCase):
     @patch("apps.automation.cloudflare_hooks.current_app")
     def test_ai_training_is_dispatched_through_unified_allowlist(self, celery, cache):
         cache.add.return_value = True
+        self.set_worker_available(celery)
         celery.send_task.return_value = Mock(id="celery-ai-training")
         request = self.factory.post(
             "/api/internal/cloudflare/task-dispatch/",
@@ -177,6 +211,7 @@ class CloudflareTaskDispatchTests(SimpleTestCase):
     @patch("apps.automation.cloudflare_hooks.current_app")
     def test_backtest_queue_recovery_schedule_is_allowlisted_and_bounded(self, celery, cache):
         cache.add.return_value = True
+        self.set_worker_available(celery)
         celery.send_task.return_value = Mock(id="backtest-recovery-task")
         request = self.factory.post(
             "/api/internal/cloudflare/task-dispatch/",
@@ -223,6 +258,9 @@ class CloudflareTaskDispatchHealthTests(SimpleTestCase):
     @patch("apps.automation.cloudflare_hooks.current_app")
     def test_health_reports_ready_when_a_celery_worker_responds(self, celery):
         celery.control.inspect.return_value.ping.return_value = {"celery@worker-1": {"ok": "pong"}}
+        celery.control.inspect.return_value.active_queues.return_value = {
+            "celery@worker-1": [{"name": "celery"}]
+        }
         request = self.factory.get(
             "/api/internal/cloudflare/task-dispatch/health/",
             HTTP_AUTHORIZATION="Bearer test-secret",
@@ -237,6 +275,24 @@ class CloudflareTaskDispatchHealthTests(SimpleTestCase):
     @patch("apps.automation.cloudflare_hooks.current_app")
     def test_health_fails_closed_when_no_celery_worker_responds(self, celery):
         celery.control.inspect.return_value.ping.return_value = {}
+        request = self.factory.get(
+            "/api/internal/cloudflare/task-dispatch/health/",
+            HTTP_AUTHORIZATION="Bearer test-secret",
+        )
+        from apps.automation.cloudflare_hooks import cloudflare_task_dispatch_health
+        response = cloudflare_task_dispatch_health(request)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(json.loads(response.content)["status"], "celery_worker_unavailable")
+
+    @patch.dict("os.environ", {"CLOUDFLARE_TASK_DISPATCH_TOKEN": "test-secret"})
+    @patch("apps.automation.cloudflare_hooks.current_app")
+    def test_health_fails_closed_when_worker_does_not_consume_dispatch_queue(self, celery):
+        celery.control.inspect.return_value.ping.return_value = {
+            "celery@worker-1": {"ok": "pong"}
+        }
+        celery.control.inspect.return_value.active_queues.return_value = {
+            "celery@worker-1": [{"name": "market-data"}]
+        }
         request = self.factory.get(
             "/api/internal/cloudflare/task-dispatch/health/",
             HTTP_AUTHORIZATION="Bearer test-secret",

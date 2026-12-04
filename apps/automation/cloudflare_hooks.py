@@ -53,6 +53,27 @@ IDEMPOTENCY_TTL_SECONDS = 86_400
 MAX_TASK_DISPATCH_BODY_BYTES = 4096
 
 
+def _active_celery_workers(timeout: float = 1.0) -> dict:
+    """Return workers that are alive and consume the exact dispatch queue."""
+    try:
+        inspector = current_app.control.inspect(timeout=timeout)
+        responses = inspector.ping() or {}
+        queues = inspector.active_queues() or {}
+    except Exception:
+        return {}
+    if not isinstance(responses, dict) or not isinstance(queues, dict):
+        return {}
+    ready = {}
+    for worker_name, reply in responses.items():
+        worker_queues = queues.get(worker_name) or []
+        if any(
+            isinstance(queue_info, dict) and queue_info.get("name") == "celery"
+            for queue_info in worker_queues
+        ):
+            ready[worker_name] = reply
+    return ready
+
+
 def _validate_kwargs(task_name: str, kwargs: object) -> dict | None:
     if not isinstance(kwargs, dict):
         return None
@@ -126,6 +147,12 @@ def cloudflare_task_dispatch(request):
     if kwargs is None:
         return JsonResponse({"status": "invalid_kwargs"}, status=400)
 
+    # Celery send_task can publish successfully even when no worker exists.
+    # Fail closed so Cloudflare Queue retries instead of acknowledging work that
+    # would remain stranded in Redis.
+    if not _active_celery_workers(timeout=1.0):
+        return JsonResponse({"status": "celery_worker_unavailable"}, status=503)
+
     # The scheduled slot deduplicates Cloudflare Queue redeliveries. The execution
     # task also retains its own distributed lock; this is not a substitute for it.
     raw_key = f"{schedule_id}:{task_name}:{scheduled_minute}"
@@ -164,10 +191,7 @@ def cloudflare_task_dispatch_health(request):
     if not expected or not hmac.compare_digest(supplied, f"Bearer {expected}"):
         return JsonResponse({"status": "unauthorized"}, status=401)
 
-    try:
-        responses = current_app.control.inspect(timeout=2.0).ping() or {}
-    except Exception:
-        responses = {}
+    responses = _active_celery_workers(timeout=2.0)
     if not responses:
         return JsonResponse({"status": "celery_worker_unavailable"}, status=503)
     return JsonResponse({"status": "ready", "worker_count": len(responses)})

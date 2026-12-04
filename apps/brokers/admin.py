@@ -50,6 +50,8 @@ class BrokerAdmin(admin.ModelAdmin):
                 api_docs = request.POST.get("api_docs", "").strip()
                 slug = slugify(request.POST.get("provider_slug") or provider_name).replace("-", "_")
                 run = BrokerIntegrationRun.objects.create(provider_name=provider_name[:120], provider_slug=slug, status="generating", created_by=request.user)
+                from django.db import connection
+                connection.close()
                 try:
                     draft = BrokerIntegrationAgent().generate(broker_slug=slug, provider_name=provider_name, api_docs=api_docs)
                     draft_report = draft.as_dict()

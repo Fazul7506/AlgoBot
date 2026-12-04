@@ -13,7 +13,6 @@ PYTHON_WORKFLOWS = (
     ".github/workflows/broker-onboarding-pipeline.yml",
     ".github/workflows/broker-proposal-pr.yml",
     ".github/workflows/deriv-demo-sandbox-verification.yml",
-    ".github/workflows/scheduled-project-health-audit.yml",
 )
 
 

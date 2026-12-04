@@ -111,16 +111,24 @@ services:
         sync: false
       - key: CLOUDFLARE_TASK_DISPATCH_TOKEN
         sync: false
+      # Cloudflare Workers remain disabled until explicitly deployed and cut over.
+      # The external worker owns Celery Beat and the local market stream by default.
       - key: CLOUDFLARE_SCHEDULER_ACTIVE
-        value: "true"
+        value: "false"
       - key: CLOUDFLARE_MARKET_STREAM_ACTIVE
-        value: "true"
+        value: "false"
       - key: ENABLE_EXECUTION_QUEUE_RECOVERY
         value: "false"
       - key: ALLOW_LIVE_TRADING
         value: "true"
       - key: REDIS_CHANNEL_MAX_CONNECTIONS
         value: "2"
+      - key: REDIS_CACHE_MAX_CONNECTIONS
+        value: "4"
+      - key: DB_POOL_MIN_SIZE
+        value: "1"
+      - key: DB_POOL_MAX_SIZE
+        value: "8"
       - key: REDIS_URL
         sync: false
       - key: USE_REDIS
@@ -142,6 +150,8 @@ services:
     # Keep network-dependent Telegram registration out of the web start path so
     # a provider timeout cannot leave the HTTP service unavailable during deploys.
     preDeployCommand: export PATH="$PWD/bin:${VENV_ROOT:-/opt/render/project/src/.venv}/bin:$PATH" && DJANGO_ENV=production python manage.py migrate_locked --fake-initial --noinput
+    # Web/API only. Celery worker, Beat and market stream live in the
+    # separately managed deploy/external-worker Compose runtime.
     startCommand: export PATH="$PWD/bin:${VENV_ROOT:-/opt/render/project/src/.venv}/bin:$PATH" && bash deploy/web/start.sh
     healthCheckPath: /health/
     maxShutdownDelaySeconds: 60

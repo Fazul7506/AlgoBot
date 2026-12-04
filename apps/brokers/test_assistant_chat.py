@@ -34,7 +34,8 @@ class BrokerOfficialDocumentationResearchTests(SimpleTestCase):
         self.assertIn("REST API authentication", docs)
         self.assertNotIn("secret()", docs)
         get.assert_called_once()
-        self.assertEqual(get.call_args.kwargs["timeout"], (4, 8))
+        # Keep the assertion aligned with the deliberately short bounded fetch.
+        self.assertEqual(get.call_args.kwargs["timeout"], (2, 4))
 
     @patch("requests.get")
     def test_research_fails_closed_when_official_source_is_unavailable(self, get):
