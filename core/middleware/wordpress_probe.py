@@ -29,7 +29,7 @@ class WordPressProbeMiddleware:
         "database.sql", "credentials", "credentials.ini", "credentials.json",
         "secrets.json", "auth.json", "config.env", "config.yaml", "config.yml",
         "config.php", "config.json", "config.js", "config.production.json",
-        "runtime-config.js", "env", "env.txt", "env.js", "env-config.js",
+        "runtime-config.js", "runtime-env.js", "env", "env.txt", "env.js", "env-config.js",
         # Exact configuration and deployment probes observed in production logs.
         "env.development.js", "env.production.js", "aws.env", "blog.env",
         "sendgrid.env", "database.yml", "databases.yml", "secrets.yml", "aws.yml",
@@ -50,8 +50,8 @@ class WordPressProbeMiddleware:
         "/cvs/", "/_darcs/", "/.bzr/", "/app/etc/",
     )
     _SCRIPT_PROBE_SUFFIX = re.compile(
-        r"\.(?:php[0-9]*(?:\.[0-9]+)?|phtml|phar|asp|aspx|jsp|cgi)"
-        r"(?:\.(?:bak|orig|old|swp|save|backup|tmp)|~)?$",
+        r"\\.(?:php[0-9]*(?:\\.[0-9]+)?|phtml|phar|asp|aspx|jsp|cgi)"
+        r"(?:\\.(?:bak|orig|old|swp|save|backup|tmp)|~)?$",
         re.I,
     )
     _ENV_PROBE_NAME = re.compile(r"env(?:[._-][a-z0-9_-]+)?$", re.I)
@@ -62,7 +62,7 @@ class WordPressProbeMiddleware:
 
     @classmethod
     def is_sensitive_path(cls, path):
-        normalized = (path or "/").split("?", 1)[0].replace("\\", "/").lower()
+        normalized = (path or "/").split("?", 1)[0].replace("\\\\", "/").lower()
         for _ in range(3):
             decoded = unquote(normalized)
             if decoded == normalized:
