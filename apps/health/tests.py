@@ -1,3 +1,5 @@
+import asyncio
+import json
 from django.core.cache import cache
 from unittest.mock import patch
 
@@ -5,6 +7,70 @@ from django.test import TestCase
 from django.urls import reverse
 
 from . import views
+from deriv_platform.asgi import RenderLivenessASGIMiddleware
+
+
+
+
+class RenderLivenessASGIMiddlewareTests(TestCase):
+    def test_health_probe_short_circuits_the_django_application(self):
+        called = []
+
+        async def django_app(scope, receive, send):
+            called.append(scope)
+
+        messages = []
+
+        async def send(message):
+            messages.append(message)
+
+        middleware = RenderLivenessASGIMiddleware(django_app)
+        asyncio.run(middleware(
+            {"type": "http", "path": "/health/", "method": "GET", "headers": []},
+            None,
+            send,
+        ))
+
+        self.assertEqual(called, [])
+        self.assertEqual(messages[0]["status"], 200)
+        payload = json.loads(messages[1]["body"])
+        self.assertEqual(payload["status"], "ok")
+        self.assertEqual(payload["service"], "algobot")
+        self.assertIn((b"cache-control", b"no-store"), messages[0]["headers"])
+
+    def test_health_head_probe_has_no_body(self):
+        messages = []
+
+        async def django_app(scope, receive, send):
+            self.fail("The health probe must not enter Django.")
+
+        async def send(message):
+            messages.append(message)
+
+        middleware = RenderLivenessASGIMiddleware(django_app)
+        asyncio.run(middleware(
+            {"type": "http", "path": "/health/", "method": "HEAD", "headers": []},
+            None,
+            send,
+        ))
+
+        self.assertEqual(messages[0]["status"], 200)
+        self.assertEqual(messages[1]["body"], b"")
+
+    def test_non_liveness_paths_continue_to_the_django_application(self):
+        called = []
+
+        async def django_app(scope, receive, send):
+            called.append(scope["path"])
+
+        middleware = RenderLivenessASGIMiddleware(django_app)
+        asyncio.run(middleware(
+            {"type": "http", "path": "/health/ready/", "method": "GET", "headers": []},
+            None,
+            None,
+        ))
+
+        self.assertEqual(called, ["/health/ready/"])
 
 
 class HealthEndpointTests(TestCase):
