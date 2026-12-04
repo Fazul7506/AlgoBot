@@ -1,20 +1,66 @@
 {% extends "base.html" %}
+{% load static %}
 {% block title %}AlgoBot | AI trading and broker operations platform{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/landing_refresh.css' %}?v=20261204-landing1">{% endblock %}
 {% block content %}
-<div class="landing-page">
-  <section class="landing-hero">
+<div class="landing-page landing-refresh">
+  <section class="landing-hero landing-hero--refresh">
     <div class="landing-hero-copy">
-      <p class="eyebrow">AI trading platform · broker-connected operations</p>
-      <h1>One workspace for disciplined trading.</h1>
-      <p class="landing-lead">AlgoBot connects authorized broker accounts to market intelligence, strategy research, risk controls, execution, performance analysis and operational notifications.</p>
-      <div class="landing-actions">{% if request.user.is_authenticated %}{% if broker_connected %}<a class="btn primary" href="/dashboard/">Open dashboard</a>{% else %}<a class="btn primary" href="/brokers/marketplace/">Complete broker setup</a>{% endif %}<a class="btn ghost" href="/brokers/marketplace/">Broker Management</a>{% else %}<a class="btn primary" href="/register/">Sign Up</a><a class="btn ghost" href="/login/">Sign In</a><a class="btn ghost" href="/brokers/marketplace/">Connect broker</a>{% endif %}<a class="btn ghost" href="/about/">Learn how AlgoBot works</a></div>
-      <p class="landing-disclosure">AlgoBot is trading software, not a bank, broker, investment adviser or guarantee of profit. Users remain responsible for account authorization, trading decisions and applicable laws.</p>
+      <p class="eyebrow"><span class="landing-live-dot" aria-hidden="true"></span> AI TRADING PLATFORM · BROKER-CONNECTED WORKSPACE</p>
+      <h1>Trade with clarity.<br><span>Operate with control.</span></h1>
+      <p class="landing-lead">AlgoBot is an AI trading platform that brings broker-connected trading, market intelligence, strategy research, risk controls and performance review into one focused workspace. Connect broker accounts and keep your workflow in one place.</p>
+      <div class="landing-capabilities" aria-label="Platform capabilities">
+        <span><i class="material-symbols-rounded" aria-hidden="true">monitoring</i> Market intelligence</span>
+        <span><i class="material-symbols-rounded" aria-hidden="true">psychology</i> Strategy research</span>
+        <span><i class="material-symbols-rounded" aria-hidden="true">shield_lock</i> Risk controls</span>
+        <span><i class="material-symbols-rounded" aria-hidden="true">hub</i> Broker connection</span>
+      </div>
+      <div class="landing-actions">
+        {% if request.user.is_authenticated %}
+          {% if broker_connected %}<a class="btn primary" href="/dashboard/">Open dashboard <span aria-hidden="true">→</span></a>{% else %}<a class="btn primary" href="/brokers/marketplace/">Complete broker setup <span aria-hidden="true">→</span></a>{% endif %}
+          <a class="btn ghost" href="/brokers/marketplace/">Manage brokers</a>
+        {% else %}
+          <a class="btn primary" href="/register/">Get started <span aria-hidden="true">→</span></a>
+          <a class="btn ghost" href="/login/">Sign in</a>
+          <a class="btn ghost" href="/brokers/marketplace/">Connect broker</a>
+        {% endif %}
+      </div>
+      <p class="landing-hero-note">Your broker remains the source of truth for account and execution data. AlgoBot brings the workflow together.</p>
     </div>
-    <div class="landing-terminal-preview" aria-label="AlgoBot platform preview"><div class="preview-top"><span class="preview-dot"></span><strong>AlgoBot Workspace</strong><span class="preview-status">PLATFORM</span></div><div class="preview-chart"><span>MARKET INTELLIGENCE</span><strong>Research · Risk · Execution</strong><small>Broker account data remains tied to the authorized workspace.</small></div><div class="preview-grid"><div><small>Market data</small><strong>Live</strong></div><div><small>Risk controls</small><strong>Active</strong></div><div><small>Notifications</small><strong>Telegram · Gmail</strong></div></div></div>
+    <div class="landing-visual">
+      <img src="{% static 'images/algobot-platform-preview.svg' %}" alt="Illustrative AlgoBot trading workspace with market charts, strategy research, risk controls and broker tools" width="500" height="322" fetchpriority="high">
+      <div class="landing-visual-caption"><span class="landing-live-dot" aria-hidden="true"></span> One workspace. Connected workflows.</div>
+    </div>
   </section>
-  <section class="landing-features"><article><p class="eyebrow">CONNECT</p><h2>Real account context</h2><p>Connect an authorized broker account and use its account identity, balances, instruments and trading state throughout the workspace.</p></article><article><p class="eyebrow">CONTROL</p><h2>Risk before execution</h2><p>Analyse markets, test strategies and apply configured risk and execution controls before an order is sent.</p></article><article><p class="eyebrow">REVIEW</p><h2>One trading record</h2><p>Orders, positions, trade history, performance and attribution remain tied to the selected broker account.</p></article></section>
-  <section class="landing-features"><article><p class="eyebrow">NOTIFICATIONS</p><h2>Operational alerts</h2><p>Connect Telegram or Gmail for user-requested trading and operational notifications. Google data is used only to provide the connected notification feature.</p></article><article><p class="eyebrow">SECURITY</p><h2>Least-privilege access</h2><p>OAuth authorization, protected credentials, server-side access controls and audit records are used to reduce unnecessary exposure of connected account data.</p></article><article><p class="eyebrow">TRANSPARENCY</p><h2>Clear policies</h2><p>Review exactly what data AlgoBot processes, why it is used, how long it is retained, and how to request deletion before connecting an account.</p></article></section>
-  <section class="legal-page"><p class="eyebrow">Before you connect</p><h2>Privacy and Google user-data notice</h2><p>If you connect Gmail, AlgoBot requests the permissions required to send notification emails. AlgoBot does not sell Google user data, use it for advertising, or use Google Workspace data to train non-personalized AI/ML models. See the full <a href="/privacy/">Privacy Policy</a> for access, use, sharing, security, retention and deletion details.</p><div class="hero-actions"><a class="btn ghost" href="/privacy/">Privacy Policy</a><a class="btn ghost" href="/terms/">Terms of Service</a><a class="btn ghost" href="/contact/">Contact</a></div></section>
+  <section class="landing-value-strip" aria-label="Platform principles">
+    <div><span class="material-symbols-rounded" aria-hidden="true">verified_user</span><p><strong>Account-aware</strong><small>Broker-linked context</small></p></div>
+    <div><span class="material-symbols-rounded" aria-hidden="true">insights</span><p><strong>Research-led</strong><small>Tools for informed decisions</small></p></div>
+    <div><span class="material-symbols-rounded" aria-hidden="true">security</span><p><strong>Risk-conscious</strong><small>Controls before execution</small></p></div>
+    <div><span class="material-symbols-rounded" aria-hidden="true">query_stats</span><p><strong>Review-ready</strong><small>Records and performance</small></p></div>
+  </section>
+  <section class="landing-section landing-section--intro">
+    <div><p class="eyebrow">BUILT AROUND YOUR WORKFLOW</p><h2>From market context<br>to accountable execution.</h2></div>
+    <p>Move between research, trading and review without losing sight of the selected broker account. Each part of the platform has a clear role, from market data and strategy analysis to broker-authoritative orders and positions.</p>
+  </section>
+  <section class="landing-features landing-features--refresh" aria-label="AlgoBot platform features">
+    <article><span class="material-symbols-rounded" aria-hidden="true">candlestick_chart</span><p class="eyebrow">01 / DISCOVER</p><h2>Market intelligence</h2><p>Explore supported markets, inspect available price history and monitor market-data availability in context.</p><a href="/markets/">Explore markets <span aria-hidden="true">→</span></a></article>
+    <article><span class="material-symbols-rounded" aria-hidden="true">psychology</span><p class="eyebrow">02 / RESEARCH</p><h2>Strategies and analysis</h2><p>Study indicators, compare strategy ideas, backtest approaches and review AI-generated analysis as decision support.</p><a href="/strategies/">Explore research <span aria-hidden="true">→</span></a></article>
+    <article><span class="material-symbols-rounded" aria-hidden="true">shield_lock</span><p class="eyebrow">03 / PROTECT</p><h2>Risk-aware workflow</h2><p>Use configured risk checks and execution safeguards before orders enter the broker workflow.</p><a href="/risk/">Review risk tools <span aria-hidden="true">→</span></a></article>
+    <article><span class="material-symbols-rounded" aria-hidden="true">hub</span><p class="eyebrow">04 / CONNECT</p><h2>Broker-connected trading</h2><p>Connect supported accounts and keep account identity, balances, orders and positions tied to broker-authoritative records.</p><a href="/brokers/marketplace/">Connect a broker <span aria-hidden="true">→</span></a></article>
+    <article><span class="material-symbols-rounded" aria-hidden="true">receipt_long</span><p class="eyebrow">05 / EXECUTE</p><h2>Trading operations</h2><p>Work with the terminal, orders, open positions and trade history through one consistent account context.</p><a href="/trading/">Open terminal <span aria-hidden="true">→</span></a></article>
+    <article><span class="material-symbols-rounded" aria-hidden="true">stacked_line_chart</span><p class="eyebrow">06 / REVIEW</p><h2>Performance visibility</h2><p>Review recorded activity, performance and account-linked outcomes without confusing unavailable data with zero values.</p><a href="/performance/">View performance <span aria-hidden="true">→</span></a></article>
+  </section>
+  <section class="landing-workflow">
+    <div><p class="eyebrow">A CLEARER OPERATING MODEL</p><h2>One connected trading journey.</h2><p>Keep the hand-offs visible, with the broker and market-data provider remaining authoritative for their respective facts.</p></div>
+    <div class="landing-workflow-steps"><div><b>01</b><strong>Connect</strong><small>Authorize a supported broker account</small></div><span aria-hidden="true">→</span><div><b>02</b><strong>Research</strong><small>Review market and strategy context</small></div><span aria-hidden="true">→</span><div><b>03</b><strong>Control</strong><small>Apply configured risk checks</small></div><span aria-hidden="true">→</span><div><b>04</b><strong>Review</strong><small>Reconcile broker records and outcomes</small></div></div>
+  </section>
+  <section class="landing-cta">
+    <p class="eyebrow">YOUR WORKSPACE STARTS HERE</p>
+    <h2>Make every trading step more deliberate.</h2>
+    <p>Connect your broker, explore the tools and keep your trading workflow in one place.</p>
+    {% if request.user.is_authenticated %}<a class="btn primary" href="{% if broker_connected %}/dashboard/{% else %}/brokers/marketplace/{% endif %}">{% if broker_connected %}Open AlgoBot{% else %}Connect a broker{% endif %} <span aria-hidden="true">→</span></a>{% else %}<a class="btn primary" href="/register/">Create your account <span aria-hidden="true">→</span></a>{% endif %}
+  </section>
+  <section class="legal-page landing-legal"><p class="eyebrow">IMPORTANT INFORMATION</p><h2>Trade with awareness.</h2><p>AlgoBot is trading software. It is not a bank, broker, investment adviser or guarantee of profit. Trading involves risk, including the possible loss of capital. Users remain responsible for broker authorization, trading decisions and compliance with applicable laws.</p><p>Review how connected data is handled before authorizing an account. Read the <a href="/privacy/">Privacy Policy</a> and <a href="/terms/">Terms of Service</a>, or <a href="/contact/">contact us</a> with questions.</p></section>
 </div>
 {% endblock %}
 {% block extra_js %}{% endblock %}

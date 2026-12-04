@@ -16,6 +16,18 @@ class AlgoBotExperienceTests(TestCase):
         response = self.client.get(reverse('dashboard_page'))
         self.assertEqual(response.status_code, 302)
 
+    @patch('core.broker_onboarding.has_authorized_broker_connection', return_value=True)
+    def test_authenticated_broker_user_still_sees_public_landing_page(self, _broker_connected):
+        user = User.objects.create_user(username='landing-member', password='test-password')
+        self.client.force_login(user)
+
+        response = self.client.get(reverse('home'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Trade with clarity.')
+        self.assertContains(response, 'Open dashboard')
+        self.assertNotEqual(response.status_code, 302)
+
     def test_landing_page_head_response_is_empty(self):
         response = self.client.head(reverse('home'))
         self.assertEqual(response.status_code, 200)
