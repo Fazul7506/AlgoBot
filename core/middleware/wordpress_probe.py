@@ -50,7 +50,7 @@ class WordPressProbeMiddleware:
         "/cvs/", "/_darcs/", "/.bzr/", "/app/etc/",
     )
     _SCRIPT_PROBE_SUFFIX = re.compile(
-        r"\.(?:[0-9]*(?:\.[0-9]+)?|phtml|phar|asp|aspx|jsp|cgi)"
+        r"\.(?:php[0-9]*(?:\.[0-9]+)?|phtml|phar|asp|aspx|jsp|cgi)"
         r"(?:\.(?:bak|orig|old|swp|save|backup|tmp)|~)?$",
         re.I,
     )
