@@ -28,12 +28,23 @@ class WordPressProbeMiddleware:
         "database.sql", "credentials", "credentials.ini", "credentials.json",
         "secrets.json", "auth.json", "config.env", "config.yaml", "config.yml",
         "config.php", "config.json", "config.js", "config.production.json",
-        "runtime-config.js", "env", "env.txt", "env.js", "env-config.js",
+        "runtime-config.js", "runtime-env.js", "env", "env.txt", "env.js", "env-config.js",
+        # Exact configuration and deployment probes observed in production logs.
+        "env.development.js", "env.production.js", "aws.env", "blog.env",
+        "sendgrid.env", "database.yml", "databases.yml", "secrets.yml", "aws.yml",
+        "config.properties", "parameters.yml", "cpanel.config", "robomongo.json",
+        "redis.conf", "nuget.config", "web.config", "launchsettings.json",
+        "local.xml", "env.php",
+        "backup.sql", "db.sql", "dump.sql", "dbdump.sql", "mysql.sql",
+        "db_backup.sql", "site.sql", "data.sql", "mysqldump.sql", "users.sql",
+        "www.sql", "backup.zip", "site.zip", "backup.7z", "backup.tar.gz",
     }
     _SENSITIVE_PREFIXES = (
         "/.git/", "/.aws/", "/.docker/", "/.cursor/", "/.claude/",
         "/.ssh/", "/.config/", "/.npm/", "/.vscode/", "/_profiler/",
         "/actuator/", "/api/actuator/", "/vendor/composer/", "/storage/logs/",
+        # Source-control metadata and framework configuration are never public.
+        "/cvs/", "/_darcs/", "/.svn/", "/.hg/", "/.bzr/", "/app/etc/",
     )
 
     def __init__(self, get_response):
@@ -52,7 +63,11 @@ class WordPressProbeMiddleware:
         segments = [segment for segment in normalized.split("/") if segment]
         # This Django deployment has no PHP application. Short-circuit common
         # PHP shell/info probes before sessions, auth and request telemetry.
-        if any(segment.endswith(".php") for segment in segments):
+        if any(segment.endswith(".php") or ".php." in segment or ".php~" in segment for segment in segments):
+            return True
+        # Database dumps and common compressed dump variants are never public
+        # application resources. Block them before Django sessions/auth/logging.
+        if any(segment.endswith((".sql", ".sql.gz", ".sql.zip", ".sql.7z", ".sql.tar.gz")) for segment in segments):
             return True
         if any(
             segment.startswith(".") and segment not in cls._ALLOWED_HIDDEN_SEGMENTS
