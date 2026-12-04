@@ -51,7 +51,7 @@ class WordPressProbeMiddleware:
     )
     _SCRIPT_PROBE_SUFFIX = re.compile(
         r"\.(?:[0-9]*(?:\.[0-9]+)?|phtml|phar|asp|aspx|jsp|cgi)"
-        r"(?:\.(?:|orig|old|swp|save|backup|tmp)|~)?$",
+        r"(?:\.(?:bak|orig|old|swp|save|backup|tmp)|~)?$",
         re.I,
     )
     _ENV_PROBE_NAME = re.compile(r"env(?:[._-][a-z0-9_-]+)?$", re.I)
