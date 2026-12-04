@@ -56,6 +56,18 @@ def custom_exception_handler(exc, context):
         response.data.setdefault("error_code", code)
         response.data.setdefault("code", code)
 
+    # A signed-out browser (including a second tab after logout) is expected
+    # to receive 401 from the session-to-JWT bootstrap endpoint. Preserve the
+    # real 401 response but do not turn normal anonymous navigation into a
+    # warning/DB telemetry event on every stale-tab poll.
+    if (
+        response.status_code == 401
+        and path.rstrip("/") == "/api/auth/browser-token"
+        and code == "not_authenticated"
+        and user_id is None
+    ):
+        return response
+
     if response.status_code >= 500:
         # Keep server internals in logs, not in the response shown to a trader.
         safe_message = "AlgoBot could not complete this request. The issue has been recorded; please retry shortly."
