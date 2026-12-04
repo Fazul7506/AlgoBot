@@ -15,11 +15,32 @@ from core.services.oauth_service import DerivOAuthService
 from core.account_context import get_active_account
 logger=logging.getLogger(__name__)
 def home(request):
-    if request.method=='HEAD': return HttpResponse(status=200)
-    from core.broker_onboarding import has_authorized_broker_connection
-    broker_connected = bool(request.user.is_authenticated and has_authorized_broker_connection(request.user, request=request))
-    if broker_connected: return redirect('/dashboard/')
-    return render(request,'core/home.html',{'hero_title':'AlgoBot AI trading platform','hero_copy':'Institutional-grade AI trading infrastructure for market intelligence, strategies, risk controls and broker execution.','broker_connected':broker_connected})
+    """Render the public product landing page for every visitor.
+
+    Authentication and broker onboarding determine the available calls to action,
+    never whether the public homepage is visible. Protected workspace views keep
+    enforcing their own authentication and broker authorization requirements.
+    """
+    if request.method == 'HEAD':
+        return HttpResponse(status=200)
+
+    broker_connected = False
+    if request.user.is_authenticated:
+        from core.broker_onboarding import has_authorized_broker_connection
+        broker_connected = bool(
+            has_authorized_broker_connection(request.user, request=request)
+        )
+
+    return render(
+        request,
+        'core/home.html',
+        {
+            'hero_title': 'AlgoBot AI trading platform',
+            'hero_copy': 'AI trading infrastructure for market intelligence, strategies, risk controls and broker execution.',
+            'broker_connected': broker_connected,
+        },
+    )
+
 def login_page(request):
     from core.browser_auth import login_page as view
     return view(request)
