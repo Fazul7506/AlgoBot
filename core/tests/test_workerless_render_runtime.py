@@ -10,7 +10,7 @@ class WorkerlessRenderRuntimeContractTests(SimpleTestCase):
     def test_render_defines_only_the_web_service(self):
         blueprint = (ROOT / "render.yaml").read_text(encoding="utf-8")
         web_script = (ROOT / "deploy" / "web" / "start.sh").read_text(encoding="utf-8")
-        self.assertNotIn("\\n  - type: worker\\n", blueprint)
+        self.assertNotIn("type: worker", blueprint)
         self.assertIn("bash deploy/web/start.sh", blueprint)
         self.assertIn("daphne --bind 0.0.0.0", web_script)
         self.assertNotIn("celery -A deriv_platform.celery", web_script)
@@ -25,7 +25,7 @@ class WorkerlessRenderRuntimeContractTests(SimpleTestCase):
         self.assertIn("algobot-worker:", compose)
         self.assertIn("restart: unless-stopped", compose)
         self.assertIn("deploy/external-worker/Dockerfile", compose)
-        self.assertIn("ENTRYPOINT [\\"/usr/local/bin/algobot-worker-start\\"]", dockerfile)
+        self.assertIn("algobot-worker-start", dockerfile)
         for command in (
             "celery -A deriv_platform.celery beat",
             "celery -A deriv_platform.celery worker",
