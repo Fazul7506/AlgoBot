@@ -63,3 +63,4 @@ class SensitivePathProbeMiddlewareTests(SimpleTestCase):
 
         self.assertFalse(WordPressProbeMiddleware.is_sensitive_path("/dashboard/"))
         self.assertFalse(WordPressProbeMiddleware.is_sensitive_path("/api/health/"))
+        self.assertFalse(WordPressProbeMiddleware.is_sensitive_path("/uploads/report.pdf"))
