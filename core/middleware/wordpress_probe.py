@@ -45,7 +45,7 @@ class WordPressProbeMiddleware:
         "/.ssh/", "/.config/", "/.npm/", "/.vscode/", "/_profiler/",
         "/actuator/", "/api/actuator/", "/vendor/composer/", "/vendor/phpunit/",
         "/storage/logs/", "/cgi-bin/", "/phpmyadmin/", "/pma/", "/adminer/",
-        "/server-status/", "/server-info/", "/uploads/",
+        "/server-status/", "/server-info/",
         # Source-control metadata and framework configuration are never public.
         "/cvs/", "/_darcs/", "/.bzr/", "/app/etc/",
     )
