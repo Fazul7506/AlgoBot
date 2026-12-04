@@ -78,6 +78,9 @@ class AuditApiIsolationTests(TestCase):
         factory = RequestFactory()
         request = factory.post("/api/orders/submit/", data='{"token":"do-not-store"}', content_type="application/json")
         request.user = self.user
+        # ActivityMiddleware deliberately reads only the cached user to avoid
+        # triggering session/authentication database I/O on anonymous requests.
+        request._cached_user = self.user
         middleware = ActivityMiddleware(lambda req: HttpResponse("ok", status=201))
         middleware.process_request(request)
         response = middleware.process_response(request, HttpResponse("ok", status=201))
