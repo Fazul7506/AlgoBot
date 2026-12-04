@@ -49,7 +49,11 @@ class WordPressProbeMiddleware:
         # Source-control metadata and framework configuration are never public.
         "/cvs/", "/_darcs/", "/.bzr/", "/app/etc/",
     )
-    _SCRIPT_PROBE_SUFFIX = re.compile(r"\.(?:php[0-9]*(?:\.[0-9]+)?|phtml|phar|asp|aspx|jsp|cgi)$", re.I)
+    _SCRIPT_PROBE_SUFFIX = re.compile(
+        r"\.(?:php[0-9]*(?:\.[0-9]+)?|phtml|phar|asp|aspx|jsp|cgi)"
+        r"(?:\.(?:bak|orig|old|swp|save|backup|tmp)|~)?$",
+        re.I,
+    )
     _ENV_PROBE_NAME = re.compile(r"env(?:[._-][a-z0-9_-]+)?$", re.I)
     _SUSPICIOUS_EXACT_PATHS = {"/null"}
 
