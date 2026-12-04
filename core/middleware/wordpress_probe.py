@@ -30,6 +30,15 @@ class WordPressProbeMiddleware:
         "secrets.json", "auth.json", "config.env", "config.yaml", "config.yml",
         "config.php", "config.json", "config.js", "config.production.json",
         "runtime-config.js", "env", "env.txt", "env.js", "env-config.js",
+        # Exact configuration and deployment probes observed in production logs.
+        "env.development.js", "env.production.js", "aws.env", "blog.env",
+        "sendgrid.env", "database.yml", "databases.yml", "secrets.yml", "aws.yml",
+        "config.properties", "parameters.yml", "cpanel.config", "robomongo.json",
+        "redis.conf", "nuget.config", "web.config", "launchsettings.json",
+        "local.xml", "env.php",
+        "backup.sql", "db.sql", "dump.sql", "dbdump.sql", "mysql.sql",
+        "db_backup.sql", "site.sql", "data.sql", "mysqldump.sql", "users.sql",
+        "www.sql", "backup.zip", "site.zip", "backup.7z", "backup.tar.gz",
     }
     _SENSITIVE_PREFIXES = (
         "/.git/", "/.svn/", "/.hg/", "/.aws/", "/.docker/", "/.cursor/", "/.claude/",
@@ -37,6 +46,8 @@ class WordPressProbeMiddleware:
         "/actuator/", "/api/actuator/", "/vendor/composer/", "/vendor/phpunit/",
         "/storage/logs/", "/cgi-bin/", "/phpmyadmin/", "/pma/", "/adminer/",
         "/server-status/", "/server-info/", "/uploads/",
+        # Source-control metadata and framework configuration are never public.
+        "/cvs/", "/_darcs/", "/.bzr/", "/app/etc/",
     )
     _SCRIPT_PROBE_SUFFIX = re.compile(r"\.(?:php[0-9]*(?:\.[0-9]+)?|phtml|phar|asp|aspx|jsp|cgi)$", re.I)
     _ENV_PROBE_NAME = re.compile(r"env(?:[._-][a-z0-9_-]+)?$", re.I)
@@ -66,6 +77,13 @@ class WordPressProbeMiddleware:
         if any(
             cls._SCRIPT_PROBE_SUFFIX.search(segment)
             or cls._ENV_PROBE_NAME.fullmatch(segment)
+            for segment in segments
+        ):
+            return True
+        # Database dumps and common compressed dump variants are never public
+        # application resources. Block them before Django sessions/auth/logging.
+        if any(
+            segment.endswith((".sql", ".sql.gz", ".sql.zip", ".sql.7z", ".sql.tar.gz"))
             for segment in segments
         ):
             return True
