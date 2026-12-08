@@ -38,6 +38,13 @@ class BrokerOnboardingMiddleware:
         path = request.path_info or "/"
         if path == "/" or any(path.startswith(prefix) for prefix in self.EXEMPT_PREFIXES):
             return self.get_response(request)
+        # Research API routes under /analysis/ are authenticated data APIs, not
+        # browser workspace entry points. They perform their own account-scoped
+        # checks and must not be converted into email/broker onboarding redirects.
+        if path.startswith("/analysis/") and path.rstrip("/").endswith(
+            ("/data", "/markets", "/contracts", "/account-context", "/proposal")
+        ):
+            return self.get_response(request)
         user = getattr(request, "user", None)
         if not user or not user.is_authenticated:
             return self.get_response(request)
