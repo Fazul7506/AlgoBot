@@ -112,6 +112,19 @@ from config.settings.logging import *  # noqa: E402,F403
 from config.settings.celery import *  # noqa: E402,F403
 from config.settings.payment import *  # noqa: E402,F403
 
+# Keep authenticated browser sessions in the shared Redis cache while retaining
+# Django's database fallback and durable session records. This prevents every
+# authenticated request from needing a fresh PostgreSQL session lookup.
+SESSION_ENGINE = (
+    os.getenv("SESSION_ENGINE", "").strip()
+    or (
+        "django.contrib.sessions.backends.cached_db"
+        if USE_REDIS
+        else "django.contrib.sessions.backends.db"
+    )
+)
+SESSION_CACHE_ALIAS = "default"
+
 ROOT_URLCONF = "deriv_platform.urls"
 WSGI_APPLICATION = "deriv_platform.wsgi.application"
 ASGI_APPLICATION = "deriv_platform.asgi.application"

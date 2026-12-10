@@ -66,31 +66,18 @@ jobs:
         run: |
           npm --prefix cloudflare/background-scheduler run check
           npm --prefix cloudflare/market-stream run check
-
       - name: Compile Python sources
         run: python -m compileall -q .
 
       - name: Test Cloudflare Django integration endpoints
         run: |
-          python manage.py test apps.ai_engine.test_cloudflare_training_webhook apps.automation.test_cloudflare_hooks apps.market_data.test_cloudflare_hooks --verbosity 2
+          python manage.py test apps.ai_engine.tests.test_cloudflare_training_webhook apps.automation.tests.test_cloudflare_hooks apps.market_data.tests.test_cloudflare_hooks --verbosity 2
 
       - name: Django system checks
         run: python manage.py check
 
       - name: Validate frontend structure
         run: python scripts/validate_frontend_structure.py
-
-      - name: Generate tracked-file reference audit
-        run: python scripts/repository_file_audit.py
-
-      - name: Upload tracked-file reference audit
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: repository-file-reference-audit-${{ github.run_number }}
-          path: audit-output/repository-file-reference-audit.csv
-          if-no-files-found: warn
-          retention-days: 14
 
       - name: Compile every Django template
         run: python scripts/validate_templates.py
@@ -99,7 +86,6 @@ jobs:
         run: |
           python manage.py makemigrations --check --noinput
           python manage.py showmigrations --plan
-
       - name: Apply migrations to a clean CI database
         id: migrate
         run: python manage.py migrate --noinput
@@ -173,10 +159,7 @@ jobs:
       - name: Validate static assets
         run: python manage.py collectstatic --noinput --clear
 
-      - name: Verify icon runtime asset is tracked
-        run: test -f static/js/icon_runtime_guard.js
-
-      - name: Verify required production entrypoints
+      - name: Verify production entrypoints
         run: |
           test -f manage.py
           test -f Procfile

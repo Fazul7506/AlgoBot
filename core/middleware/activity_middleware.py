@@ -1,7 +1,7 @@
-"""Authenticated request activity capture and safe browser messaging for API outcomes.
+"""Audit authenticated state changes and failed actions; bridge safe API messages.
 
 Never persist request/response bodies: they can contain passwords, API keys,
-broker tokens, MFA codes, or personal data. Authenticated request outcomes are recorded once in the canonical observability event stream.
+broker tokens, MFA codes, or personal data. Successful read-only requests are not audit events and must not create database write amplification.
 """
 import json
 import logging
@@ -25,37 +25,44 @@ class ActivityMiddleware(MiddlewareMixin):
         request.algobot_request_id = uuid.uuid4().hex
 
     def process_response(self, request, response):
-        if not self.should_capture_activity(request):
+        if not self.should_capture_activity(request) or response.status_code == 404:
             return response
         request_id = getattr(request, "algobot_request_id", uuid.uuid4().hex)
         response["X-Request-ID"] = request_id
         try:
             self._bridge_message(request, response)
-            user = getattr(request, "user", None)
+            # Only record a user already resolved by an authenticated view or
+            # an earlier security gate; telemetry must not trigger session I/O.
+            user = getattr(request, "_cached_user", None)
             if user and user.is_authenticated:
-                try:
-                    from apps.observability.models import AuditEvent
-                    module = self._module_for_path(request.path)
-                    failed = response.status_code >= 400
-                    action = f"{request.method.lower()}_{'failed' if failed else 'completed'}"
-                    AuditEvent.objects.create(
-                        actor_id=user.pk,
-                        action=action,
-                        resource_type=module,
-                        resource_id=f"{request.path[:150]} | status={response.status_code} | request_id={request_id[:32]}",
-                        outcome="failed" if failed else "success",
-                        ip_address=self._get_client_ip(request),
-                        request_path=request.path[:500],
-                        http_method=request.method[:10].upper(),
-                        http_status=response.status_code,
-                        module=module,
-                        resource=request.path[:220],
-                        metadata={"source": "authenticated_request"},
-                    )
-                except Exception:
-                    activity_logger.exception("Could not persist canonical request activity event")
+                is_mutation = request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}
+                failed = response.status_code >= 400
+                # Audit state changes and failed actions. Successful page/API
+                # reads are not security events and must not create unbounded
+                # database writes while a user navigates the workspace.
+                if is_mutation or failed:
+                    try:
+                        from apps.observability.models import AuditEvent
+                        module = self._module_for_path(request.path)
+                        action = f"{request.method.lower()}_{'failed' if failed else 'completed'}"
+                        AuditEvent.objects.create(
+                            actor_id=user.pk,
+                            action=action,
+                            resource_type=module,
+                            resource_id=f"{request.path[:150]} | status={response.status_code} | request_id={request_id[:32]}",
+                            outcome="failed" if failed else "success",
+                            ip_address=self._get_client_ip(request),
+                            request_path=request.path[:500],
+                            http_method=request.method[:10].upper(),
+                            http_status=response.status_code,
+                            module=module,
+                            resource=request.path[:220],
+                            metadata={"source": "authenticated_request"},
+                        )
+                    except Exception:
+                        activity_logger.exception("Could not persist canonical request activity event")
 
-                if request.method in {"POST", "PUT", "PATCH", "DELETE"} and response.status_code < 400:
+                if is_mutation and not failed:
                     self._notify_successful_activity(request, user)
         except Exception:
             activity_logger.exception("ActivityMiddleware failed")

@@ -48,15 +48,37 @@ class MissionControlDatabaseHandler(logging.Handler):
             return
         if record.name.startswith(_IGNORED_LOGGERS):
             return
-        # Do not persist scanner-generated 404s as Mission Control events.
-        # The early probe middleware normally short-circuits these requests;
-        # Django's own request logger can still emit a Not Found warning.
+        # Never try to write a database-connection failure back into the same
+        # exhausted database pool. Render's process logs remain the source for
+        # these incidents and this avoids a recursive 15-second logging stall.
+        if record.exc_info:
+            exception_type = record.exc_info[0]
+            exception_name = getattr(exception_type, "__name__", "")
+            if exception_name in {
+                "OperationalError", "InterfaceError", "PoolTimeout", "TooManyConnections",
+                "ConnectionFailure", "ConnectionTimeout", "PoolClosed",
+            }:
+                return
+        # Very slow request diagnostics are already present in platform logs;
+        # persisting them synchronously can compound a pool-starvation incident.
+        if (
+            record.name == "algobot.requests"
+            and float(getattr(record, "duration_ms", 0) or 0) >= 5000
+        ):
+            return
+        # Do not persist 404s as Mission Control events.
+        # Unknown URLs and reconnaissance probes are expected; platform logs
+        # retain those warnings without writing them to the application database.
         if record.name == "django.request":
             try:
+                message = record.getMessage()
+                # 404s are expected for unknown URLs and scanner probes. Keep
+                # them in platform request logs, not the database event stream.
+                if message.lower().startswith("not found:"):
+                    return
                 from core.middleware.wordpress_probe import WordPressProbeMiddleware
                 request = getattr(record, "request", None)
                 probe_path = getattr(request, "path", "") or ""
-                message = record.getMessage()
                 if not probe_path and "Not Found:" in message:
                     probe_path = message.split("Not Found:", 1)[1].strip().split()[0]
                 if WordPressProbeMiddleware.is_sensitive_path(probe_path):

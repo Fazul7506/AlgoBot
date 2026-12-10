@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
 
 import websockets
 from django.conf import settings
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from asgiref.sync import sync_to_async
 from channels.layers import get_channel_layer
 
@@ -19,6 +20,10 @@ class Command(BaseCommand):
     help = "Maintain the authoritative Deriv market catalogue and public tick stream."
 
     def handle(self, *args, **options):
+        if os.getenv("CLOUDFLARE_MARKET_STREAM_ACTIVE", "false").strip().lower() == "true":
+            raise CommandError(
+                "Cloudflare owns the Deriv market stream; the local stream is disabled to prevent duplicate subscriptions."
+            )
         asyncio.run(self.run())
 
     async def run(self):
