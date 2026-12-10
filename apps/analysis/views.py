@@ -94,13 +94,14 @@ def _latest_strategy_baseline(request, account, symbol, timeframe):
 
     This is observation-only: it never runs a strategy or triggers execution.
     """
-    if account is None:
+    account_id = getattr(account, "pk", None)
+    if account is None or account_id is None:
         return None
     return (
         StrategySignal.objects.select_related("strategy", "configuration")
         .filter(
             configuration__user=request.user,
-            configuration__broker_account=account,
+            configuration__broker_account_id=account_id,
             configuration__symbol=symbol,
             configuration__timeframe=timeframe,
             configuration__is_active=True,
@@ -269,7 +270,7 @@ def _broker_trade_spec(result, market, capabilities, account_context=None):
 
 
 @api_view(["GET"])
-@permission_classes([IsAuthenticated, BrokerOnboardingRequired])
+@permission_classes([IsAuthenticated])
 def analysis_data(request):
     symbol = (request.GET.get("symbol") or "R_100").strip().upper()
     timeframe = (request.GET.get("timeframe") or "1m").strip()
@@ -657,6 +658,7 @@ def analysis_data(request):
             result["execution_gate"]["strategy_confluence"],
         )
     )
+    result["symbol"] = market.symbol
     if not result["execution_gate"]["ready"]:
         result["trade_spec"]["direction"] = None
         result["trade_spec"]["entry_condition"] = "NO TRADE until every execution gate is confirmed"
@@ -783,7 +785,7 @@ def _schedule_analysis_market_catalogue_sync():
 
 
 @api_view(["GET"])
-@permission_classes([IsAuthenticated, BrokerOnboardingRequired])
+@permission_classes([IsAuthenticated])
 def analysis_markets(request):
     force_refresh = str(request.query_params.get("refresh") or "").lower() in {"1", "true", "yes"}
     markets = _analysis_markets(force_refresh=force_refresh)
@@ -816,7 +818,7 @@ def analysis_markets(request):
 
 
 @api_view(["GET"])
-@permission_classes([IsAuthenticated, BrokerOnboardingRequired])
+@permission_classes([IsAuthenticated])
 def analysis_contracts(request):
     symbol = (request.GET.get("symbol") or "").strip().upper()
     if not symbol:
@@ -857,6 +859,13 @@ def analysis_contracts(request):
             "display_name": market.display_name,
             "market": market.market,
             "sub_market": market.sub_market,
+            "account": {
+                "account_id": getattr(account, "account_id", None),
+                "account_type": getattr(account, "account_type", None),
+                "currency": getattr(account, "currency", None),
+                "credential_status": getattr(account, "credential_status", None),
+                "token_status": getattr(account, "token_status", None),
+            },
             "capabilities": capabilities,
             "selected_contract": selected_contract,
         }
