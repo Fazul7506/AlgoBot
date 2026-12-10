@@ -71,7 +71,7 @@ jobs:
 
       - name: Test Cloudflare Django integration endpoints
         run: |
-          python manage.py test apps.ai_engine.test_cloudflare_training_webhook apps.automation.tests.test_cloudflare_hooks apps.market_data.test_cloudflare_hooks --verbosity 2
+          python manage.py test apps.ai_engine.tests.test_cloudflare_training_webhook apps.automation.tests.test_cloudflare_hooks apps.market_data.tests.test_cloudflare_hooks --verbosity 2
 
       - name: Django system checks
         run: python manage.py check
