@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from .models import AIModel, ModelVersion, TrainingJob
 from .training_dataset import build_direction_dataset, MODEL_FEATURE_NAMES
-from .validation import walk_forward_validate
+from .validation import walk_forward_validate, purged_calibration_split
 from .candlestick_features import FEATURE_NAMES
 from .artifact_storage import upload_model_artifacts, schema_document
 
@@ -111,14 +111,18 @@ class MarketModelTrainer:
             # Fit the deployable estimator on the earlier observations and
             # calibrate probabilities on a strictly later, held-out slice.
             from sklearn.linear_model import LogisticRegression
-            calibration_size = max(25, int(len(X) * 0.20))
-            if len(X) - calibration_size < 100 or len(np.unique(y[-calibration_size:])) < 2:
-                raise ValueError("Insufficient chronological holdout data to calibrate model probabilities")
+            all_indices = np.arange(len(X), dtype=np.int64)
+            base_indices, calibration_indices = purged_calibration_split(
+                all_indices, dataset.sample_start_indices, dataset.label_end_indices,
+                fraction=0.20, min_calibration=25, min_training=100,
+            )
+            if len(np.unique(y[base_indices])) < 2 or len(np.unique(y[calibration_indices])) < 2:
+                raise ValueError("Insufficient class diversity in purged chronological calibration data")
             estimator = best_factory()
-            estimator.fit(X[:-calibration_size], y[:-calibration_size])
-            calibration_raw = estimator.predict_proba(X[-calibration_size:])[:, 1]
+            estimator.fit(X[base_indices], y[base_indices])
+            calibration_raw = estimator.predict_proba(X[calibration_indices])[:, 1]
             calibrator = LogisticRegression(solver="lbfgs", random_state=42)
-            calibrator.fit(calibration_raw.reshape(-1, 1), y[-calibration_size:])
+            calibrator.fit(calibration_raw.reshape(-1, 1), y[calibration_indices])
             model = CalibratedProbabilityModel(estimator, calibrator)
             version = timezone.now().strftime("%Y%m%d%H%M%S")
             path = model_dir / f"{symbol}_{timeframe}_{best_algorithm}_{version}.pkl"
