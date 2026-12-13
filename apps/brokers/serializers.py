@@ -3,7 +3,7 @@ from decimal import Decimal
 from rest_framework import serializers
 from .models import Broker, BrokerAccount, BrokerConnection, Order, ExecutionReport, Position, TradeReconciliation
 from . import constants as broker_constants
-from core.account_context import get_active_account
+from apps.core.account_context import get_active_account
 
 class BrokerSerializer(serializers.ModelSerializer):
     supports_live = serializers.SerializerMethodField()
