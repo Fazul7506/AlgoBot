@@ -5,9 +5,9 @@ from .models import Strategy, StrategyConfiguration, StrategyExecution, Strategy
 from .serializers import StrategySerializer, StrategyExecutionSerializer, StrategySignalSerializer, StrategyConfigurationSerializer
 from .engine import StrategyEngine
 from .services import StrategyService
-from core.account_context import get_active_account
-from core.billing_entitlements import effective_plan
-from core.permissions import BrokerOnboardingRequired
+from apps.core.account_context import get_active_account
+from apps.core.billing_entitlements import effective_plan
+from apps.core.permissions import BrokerOnboardingRequired
 
 
 class StrategyViewSet(viewsets.ReadOnlyModelViewSet):
