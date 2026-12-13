@@ -1,6 +1,6 @@
 import unittest
 
-from scripts.validate_broker_readiness import REQUIRED_CHECKS, validate
+from apps.brokers.tooling.validate_broker_readiness import REQUIRED_CHECKS, validate
 
 
 def passed_manifest():
