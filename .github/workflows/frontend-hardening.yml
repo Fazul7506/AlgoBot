@@ -45,7 +45,7 @@ jobs:
         run: python manage.py test apps.health --verbosity 2
 
       - name: Run billing and cross-page theme regression contracts
-        run: python manage.py test core.tests.test_billing_terminal_ui_contract --verbosity 2
+        run: python manage.py test apps.core.tests.test_billing_terminal_ui_contract --verbosity 2
 
       - name: Validate static asset references
         run: |
