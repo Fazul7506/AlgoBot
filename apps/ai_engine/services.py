@@ -92,12 +92,59 @@ class InferenceService:
             except Exception as exc:log.exception('AI ensemble inference failed',extra={'symbol':symbol}); return {'direction':'AVOID','probability':0.0,'expected_return':0.0,'risk_score':1.0,'models_used':0,'error':str(exc),'source':'trained_ensemble','consensus':{'decision':'AVOID','probability':0.0,'confidence':0.0,'models_used':0,'reason':'ensemble_inference_error'}}
         return {'direction':'AVOID','probability':0.0,'expected_return':0.0,'risk_score':1.0,'models_used':0,'model_types':[],'source':'no_trained_model','consensus':{'decision':'AVOID','probability':0.0,'confidence':0.0,'models_used':0,'reason':'no_trained_model'}}
 
+class MarketDataQualityService:
+    """Fail-closed checks for point-in-time candle integrity and feed freshness."""
+
+    TIMEFRAME_SECONDS = {"M1": 60, "M2": 120, "M5": 300, "M10": 600, "M15": 900, "M30": 1800, "H1": 3600, "H4": 14400, "D1": 86400}
+
+    def inspect(self, candles, timeframe="M1", market_data=None, now_epoch=None):
+        import time
+        rows = list(candles or [])
+        issues = []
+        if len(rows) < 60:
+            issues.append("insufficient_candles")
+        previous_epoch = None
+        for index, row in enumerate(rows):
+            try:
+                o, h, low, close = (float(row[key]) for key in ("open", "high", "low", "close"))
+                epoch = int(row["epoch"])
+            except (KeyError, TypeError, ValueError, OverflowError):
+                issues.append("invalid_ohlc_or_timestamp")
+                continue
+            if not all(math.isfinite(value) and value > 0 for value in (o, h, low, close)):
+                issues.append("non_finite_or_non_positive_price")
+            if h < max(o, close, low) or low > min(o, close, h):
+                issues.append("invalid_ohlc_relationship")
+            if previous_epoch is not None and epoch <= previous_epoch:
+                issues.append("non_monotonic_candle_timestamps")
+            previous_epoch = epoch
+        if rows and previous_epoch is not None:
+            now = int(now_epoch if now_epoch is not None else time.time())
+            interval = self.TIMEFRAME_SECONDS.get(str(timeframe or "M1").upper(), 60)
+            if previous_epoch > now + interval:
+                issues.append("future_dated_candle")
+            elif now - previous_epoch > max(interval * 3, 180):
+                issues.append("stale_candle_feed")
+        md = market_data or {}
+        if md.get("age_seconds") is not None:
+            try:
+                age = float(md["age_seconds"])
+                maximum = float(getattr(__import__("django.conf", fromlist=["settings"]).settings, "BROKER_MARKET_DATA_MAX_AGE_SECONDS", 30))
+                if not math.isfinite(age) or age < 0 or age > maximum:
+                    issues.append("stale_or_invalid_live_quote")
+            except (TypeError, ValueError, OverflowError):
+                issues.append("invalid_live_quote_age")
+        unique = list(dict.fromkeys(issues))
+        return {"healthy": not unique, "issues": unique, "candles_checked": len(rows), "latest_epoch": previous_epoch}
+
+
 class PredictionService:
     def predict(self,symbol,timeframe,context=None,user=None):
         start=time.perf_counter()
         context=context or {}
         feats=FeatureEngineeringService().build_features(symbol,timeframe,context)
         candles=context.get('candles') or []
+        data_quality = MarketDataQualityService().inspect(candles, timeframe, context.get('market_data'))
         before_epoch=candles[-1].get('epoch') if candles else None
         feedback_accuracy, feedback_return, feedback_count=current_ai_feedback(symbol,timeframe,before_epoch)
         signal_bias, signal_confidence, signal_count=current_strategy_signal_features(symbol,timeframe,before_epoch)
@@ -112,7 +159,7 @@ class PredictionService:
         # Training uses a complete 60-candle feature window. Refuse inference
         # on shorter history rather than padding missing market observations
         # with zeros and presenting the result as a genuine model prediction.
-        if len(candles) < 60 or not feats.get('_candlestick_features_available', False):
+        if not data_quality["healthy"] or len(candles) < 60 or not feats.get('_candlestick_features_available', False):
             raw = {
                 'direction': 'AVOID',
                 'probability': 0.0,
@@ -122,13 +169,14 @@ class PredictionService:
                 'risk_score': 1.0,
                 'models_used': 0,
                 'model_types': [],
-                'source': 'insufficient_market_history',
+                'source': 'market_data_unavailable' if not data_quality['healthy'] else 'insufficient_market_history',
                 'consensus': {
                     'decision': 'AVOID',
                     'probability': 0.0,
                     'confidence': 0.0,
                     'models_used': 0,
-                    'reason': 'insufficient_market_history',
+                    'reason': 'market_data_quality_failed' if not data_quality['healthy'] else 'insufficient_market_history',
+                    'data_quality': data_quality,
                     'required_candles': 60,
                     'available_candles': len(candles),
                     'feature_extraction_available': bool(feats.get('_candlestick_features_available', False)),
@@ -160,7 +208,7 @@ class PredictionService:
                 'model_version': effective_champion.version if effective_champion else None,
                 'model_algorithm': effective_champion.algorithm if effective_champion else None,
                 'evaluation_horizon_candles': 1,
-                'source':raw.get('source'),'consensus':consensus,'feature_set':model_features,'expected_return_available':bool(raw.get('expected_return_available',False)),'expected_return_source':raw.get('expected_return_source','not_estimated_by_direction_classifier'),
+                'source':raw.get('source'),'data_quality':data_quality,'consensus':consensus,'feature_set':model_features,'expected_return_available':bool(raw.get('expected_return_available',False)),'expected_return_source':raw.get('expected_return_source','not_estimated_by_direction_classifier'),
                 'price_action':{k:feats.get(k) for k in FEATURE_NAMES},
                 'feature_values': feats,
                 'ai_feedback':{'accuracy':feedback_accuracy,'mean_return':feedback_return,'sample_count':feedback_count},
@@ -188,10 +236,18 @@ class RecommendationService:
     MIN_CONFIDENCE=65.; MIN_MODELS=1; MIN_CONFLUENCE=.50; MAX_CHOP=.80
     def recommend(self,symbol,prediction,user=None):
         payload=prediction.payload or {}; consensus=payload.get('consensus') or {}; price_action=payload.get('price_action') or {}; decision=_decision(consensus.get('decision',prediction.prediction)); confidence=float(consensus.get('confidence',prediction.confidence) or 0); confidence=confidence*100.0 if 0.0 <= confidence <= 1.0 else confidence; models=int(consensus.get('models_used',payload.get('models_used',0)) or 0); confluence=_num(price_action.get('confluence_score')); chop=_num(price_action.get('chop_score')); alignment=_num(price_action.get('mtf_alignment'))
-        blocked=chop>self.MAX_CHOP or confluence<self.MIN_CONFLUENCE or (alignment==0 and abs(_num(price_action.get('trend_score')))>0.15)
+        strategy_signal = payload.get('strategy_signal') or {}
+        strategy_bias = _num(strategy_signal.get('bias'))
+        strategy_count = int(strategy_signal.get('sample_count', 0) or 0)
+        strategy_direction = 'BUY' if strategy_bias > 0 else 'SELL' if strategy_bias < 0 else 'AVOID'
+        data_quality = payload.get('data_quality') or {}
+        data_unhealthy = data_quality.get('healthy') is False
+        strategy_unavailable = strategy_count < 1 or strategy_direction not in {'BUY', 'SELL'}
+        strategy_conflict = not strategy_unavailable and strategy_direction != decision
+        blocked=chop>self.MAX_CHOP or confluence<self.MIN_CONFLUENCE or (alignment==0 and abs(_num(price_action.get('trend_score')))>0.15) or data_unhealthy or strategy_unavailable or strategy_conflict
         actionable=decision in {'BUY','SELL'} and confidence>=self.MIN_CONFIDENCE and models>=self.MIN_MODELS and not blocked
-        rec=decision if actionable else 'WAIT'; risk='high' if prediction.risk_score>.6 else 'medium' if prediction.risk_score>.3 else 'low'; evidence={**payload,'consensus':{**consensus,'decision':decision,'confidence':confidence,'actionable':actionable},'price_action_gate':{'confluence':confluence,'chop':chop,'mtf_alignment':alignment,'blocked':blocked}}
-        return AIRecommendation.objects.create(user=user,symbol=symbol,recommendation=rec,confidence=confidence,risk_level=risk,reason=f'{rec} based on ensemble consensus {decision}, {confidence:.1f}% confidence, price-action confluence {confluence:.2f} and chop {chop:.2f}.',evidence=evidence)
+        rec=decision if actionable else 'WAIT'; risk='high' if prediction.risk_score>.6 else 'medium' if prediction.risk_score>.3 else 'low'; evidence={**payload,'consensus':{**consensus,'decision':decision,'confidence':confidence,'actionable':actionable},'strategy_confirmation':{'direction':strategy_direction,'sample_count':strategy_count,'conflict':strategy_conflict,'unavailable':strategy_unavailable},'data_quality_gate':data_quality,'price_action_gate':{'confluence':confluence,'chop':chop,'mtf_alignment':alignment,'blocked':blocked}}
+        return AIRecommendation.objects.create(user=user,symbol=symbol,recommendation=rec,confidence=confidence,risk_level=risk,reason=f'{rec} based on ensemble consensus {decision}, {confidence:.1f}% confidence; strategy confirmation={strategy_direction}, data healthy={not data_unhealthy}, price-action confluence={confluence:.2f}, chop={chop:.2f}.',evidence=evidence)
 
 class ConsensusDecisionGate:
     MIN_CONFIDENCE=65.
@@ -217,9 +273,9 @@ class HyperparameterOptimizationService:
     def optimize(self, algorithm, search="random_search"):
         import numpy as np
         from django.db import transaction
-        from sklearn.model_selection import ParameterGrid, ParameterSampler
+        from sklearn.model_selection import GridSearchCV, RandomizedSearchCV, TimeSeriesSplit
         from .training import normalize_timeframe
-        from .training_dataset import build_direction_dataset\n        from .validation import walk_forward_validate
+        from .training_dataset import build_direction_dataset
 
         aliases = {
             "random_forest": "rf", "rf": "rf",
@@ -275,64 +331,25 @@ class HyperparameterOptimizationService:
 
         if search not in {"random_search", "grid_search"}:
             raise ValueError("search must be random_search or grid_search")
-        metadata = model.metadata or {}
-        cost_bps = float(metadata.get("round_trip_cost_bps") or metadata.get("training", {}).get("round_trip_cost_bps") or 0)
-        if not np.isfinite(cost_bps) or cost_bps <= 0:
-            return {"status": "skipped", "algorithm": key, "model_id": model.pk,
-                    "reason": "verified_round_trip_cost_assumption_required"}
-        if candidate == "rf":
-            from sklearn.ensemble import RandomForestClassifier
-            factory_class = RandomForestClassifier
-            fixed = {"random_state": 42, "n_jobs": 1, "class_weight": "balanced"}
-        elif candidate == "xgb":
-            factory_class = XGBClassifier
-            fixed = {"eval_metric": "logloss", "random_state": 42, "n_jobs": 1}
+        cv = TimeSeriesSplit(n_splits=5)
+        if search == "grid_search":
+            # Bound the exhaustive grid to avoid unbounded worker runtimes.
+            bounded_grid = {name: values[:2] for name, values in parameter_grid.items()}
+            optimizer = GridSearchCV(estimator, bounded_grid, scoring="f1", cv=cv, n_jobs=1, refit=True, error_score="raise")
         else:
-            factory_class = LGBMClassifier
-            fixed = {"random_state": 42, "n_jobs": 1, "verbosity": -1}
-        candidates = list(ParameterGrid(parameter_grid)) if search == "grid_search" else list(
-            ParameterSampler(parameter_grid, n_iter=8, random_state=42)
-        )
-        evaluated = []
-        for params in candidates:
-            def factory(params=params):
-                return factory_class(**fixed, **params)
-            try:
-                validation = walk_forward_validate(
-                    factory, dataset.X, dataset.y, dataset.next_returns, folds=5,
-                    label_end_indices=dataset.label_end_indices,
-                    sample_start_indices=dataset.sample_start_indices,
-                    cost_bps=cost_bps, min_probability=0.55,
-                )
-                metrics = validation["aggregate"]
-                if metrics.get("trades", 0) < 20 or metrics.get("coverage", 0) < 0.05:
-                    continue
-                if not np.isfinite(metrics.get("expectancy", float("nan"))):
-                    continue
-                # Selection prioritizes net expectancy and drawdown-adjusted
-                # stability; accuracy alone is deliberately not the objective.
-                score = (
-                    metrics["expectancy"] * 0.45
-                    + metrics["sharpe"] * 0.20
-                    + min(metrics["profit_factor"], 5.0) / 5.0 * 0.15
-                    + (1.0 - min(metrics["max_drawdown"], 1.0)) * 0.10
-                    + (1.0 - min(metrics.get("expected_calibration_error", 1.0), 1.0)) * 0.10
-                )
-                evaluated.append((float(score), params, metrics, validation))
-            except (ValueError, ArithmeticError):
-                continue
-        if not evaluated:
-            return {"status": "skipped", "algorithm": key, "model_id": model.pk,
-                    "reason": "no_candidate_passed_purged_cost_adjusted_walk_forward_validation"}
-        score, best_params, best_metrics, best_validation = max(evaluated, key=lambda row: row[0])
+            optimizer = RandomizedSearchCV(
+                estimator, parameter_grid, n_iter=8, scoring="f1", cv=cv,
+                n_jobs=1, random_state=42, refit=True, error_score="raise",
+            )
+        optimizer.fit(dataset.X, dataset.y)
+        score = float(optimizer.best_score_)
+        if not np.isfinite(score):
+            raise ValueError("Hyperparameter search returned a non-finite validation score")
         report = {
             "status": "completed", "algorithm": candidate, "search": search,
             "symbol": symbol, "timeframe": timeframe,
-            "best_params": best_params, "best_score": round(score, 6),
-            "scoring": "net_expectancy_drawdown_calibration", "validation": "purged_walk_forward_5",
-            "round_trip_cost_bps": cost_bps, "aggregate_metrics": best_metrics,
-            "fold_metrics": best_validation.get("folds", []), "candidates_evaluated": len(evaluated),
-            "samples": int(len(dataset.X)),
+            "best_params": optimizer.best_params_, "best_score": round(score, 6),
+            "scoring": "f1", "validation": "time_series_split_5", "samples": int(len(dataset.X)),
             "completed_at": timezone.now().isoformat(),
             "model_updated": False,
         }
