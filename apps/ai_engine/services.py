@@ -217,9 +217,9 @@ class HyperparameterOptimizationService:
     def optimize(self, algorithm, search="random_search"):
         import numpy as np
         from django.db import transaction
-        from sklearn.model_selection import GridSearchCV, RandomizedSearchCV, TimeSeriesSplit
+        from sklearn.model_selection import ParameterGrid, ParameterSampler
         from .training import normalize_timeframe
-        from .training_dataset import build_direction_dataset
+        from .training_dataset import build_direction_dataset\n        from .validation import walk_forward_validate
 
         aliases = {
             "random_forest": "rf", "rf": "rf",
@@ -275,20 +275,56 @@ class HyperparameterOptimizationService:
 
         if search not in {"random_search", "grid_search"}:
             raise ValueError("search must be random_search or grid_search")
-        cv = TimeSeriesSplit(n_splits=5)
-        if search == "grid_search":
-            # Bound the exhaustive grid to avoid unbounded worker runtimes.
-            bounded_grid = {name: values[:2] for name, values in parameter_grid.items()}
-            optimizer = GridSearchCV(estimator, bounded_grid, scoring="f1", cv=cv, n_jobs=1, refit=True, error_score="raise")
+        metadata = model.metadata or {}
+        cost_bps = float(metadata.get("round_trip_cost_bps") or metadata.get("training", {}).get("round_trip_cost_bps") or 0)
+        if not np.isfinite(cost_bps) or cost_bps <= 0:
+            return {"status": "skipped", "algorithm": key, "model_id": model.pk,
+                    "reason": "verified_round_trip_cost_assumption_required"}
+        if candidate == "rf":
+            from sklearn.ensemble import RandomForestClassifier
+            factory_class = RandomForestClassifier
+            fixed = {"random_state": 42, "n_jobs": 1, "class_weight": "balanced"}
+        elif candidate == "xgb":
+            factory_class = XGBClassifier
+            fixed = {"eval_metric": "logloss", "random_state": 42, "n_jobs": 1}
         else:
-            optimizer = RandomizedSearchCV(
-                estimator, parameter_grid, n_iter=8, scoring="f1", cv=cv,
-                n_jobs=1, random_state=42, refit=True, error_score="raise",
-            )
-        optimizer.fit(dataset.X, dataset.y)
-        score = float(optimizer.best_score_)
-        if not np.isfinite(score):
-            raise ValueError("Hyperparameter search returned a non-finite validation score")
+            factory_class = LGBMClassifier
+            fixed = {"random_state": 42, "n_jobs": 1, "verbosity": -1}
+        candidates = list(ParameterGrid(parameter_grid)) if search == "grid_search" else list(
+            ParameterSampler(parameter_grid, n_iter=8, random_state=42)
+        )
+        evaluated = []
+        for params in candidates:
+            def factory(params=params):
+                return factory_class(**fixed, **params)
+            try:
+                validation = walk_forward_validate(
+                    factory, dataset.X, dataset.y, dataset.next_returns, folds=5,
+                    label_end_indices=dataset.label_end_indices,
+                    sample_start_indices=dataset.sample_start_indices,
+                    cost_bps=cost_bps, min_probability=0.55,
+                )
+                metrics = validation["aggregate"]
+                if metrics.get("trades", 0) < 20 or metrics.get("coverage", 0) < 0.05:
+                    continue
+                if not np.isfinite(metrics.get("expectancy", float("nan"))):
+                    continue
+                # Selection prioritizes net expectancy and drawdown-adjusted
+                # stability; accuracy alone is deliberately not the objective.
+                score = (
+                    metrics["expectancy"] * 0.45
+                    + metrics["sharpe"] * 0.20
+                    + min(metrics["profit_factor"], 5.0) / 5.0 * 0.15
+                    + (1.0 - min(metrics["max_drawdown"], 1.0)) * 0.10
+                    + (1.0 - min(metrics.get("expected_calibration_error", 1.0), 1.0)) * 0.10
+                )
+                evaluated.append((float(score), params, metrics, validation))
+            except (ValueError, ArithmeticError):
+                continue
+        if not evaluated:
+            return {"status": "skipped", "algorithm": key, "model_id": model.pk,
+                    "reason": "no_candidate_passed_purged_cost_adjusted_walk_forward_validation"}
+        score, best_params, best_metrics, best_validation = max(evaluated, key=lambda row: row[0])
         report = {
             "status": "completed", "algorithm": candidate, "search": search,
             "symbol": symbol, "timeframe": timeframe,
