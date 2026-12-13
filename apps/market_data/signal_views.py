@@ -14,8 +14,8 @@ from django.utils import timezone
 from apps.brokers.exceptions import BrokerConnectionError
 from apps.analysis.broker_intelligence import build_account_risk_context
 from apps.strategies.models import StrategySignal
-from core.account_context import get_active_account
-from core.broker_onboarding import require_broker_onboarding
+from apps.core.account_context import get_active_account
+from apps.core.broker_onboarding import require_broker_onboarding
 
 from .models import MarketSnapshot
 from .services import MarketDataService
