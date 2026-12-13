@@ -9,8 +9,8 @@ from django.http import JsonResponse
 from rest_framework.decorators import api_view, authentication_classes, permission_classes
 from rest_framework.permissions import IsAuthenticated
 
-from core.api_authentication import BrokerGateJWTAuthentication, BrowserSessionAuthentication
-from core.models import BotSettings, UserProfile
+from apps.core.api_authentication import BrokerGateJWTAuthentication, BrowserSessionAuthentication
+from apps.core.models import BotSettings, UserProfile
 
 
 PROFILE_TEXT_LIMITS = {
