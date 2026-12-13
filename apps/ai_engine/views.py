@@ -3,6 +3,9 @@ import logging
 from datetime import timedelta
 
 from django.conf import settings
+from django.contrib import messages
+from django.contrib.admin.views.decorators import staff_member_required
+from django.shortcuts import redirect, render
 from django.db.models import Avg
 from django.utils import timezone
 from rest_framework import decorators, permissions, response, status, viewsets
@@ -166,6 +169,65 @@ def train(request):
     except Exception as exc:
         logger.exception("AI training request failed")
         return response.Response({"detail": str(exc), "code": "AI_TRAINING_UNAVAILABLE"}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+
+@staff_member_required(login_url="/login/")
+def ai_training_page(request):
+    """Operator workspace for explicit, synchronous model-training runs."""
+    from django.db.models import Avg, Sum
+
+    timeframe_choices = ("M1", "M5", "M15", "M30", "H1", "H4", "D1")
+    catalogue = MarketDataService.symbols.catalogue(active=True, tradable=True)
+    symbols = list(catalogue.order_by("symbol").values_list("symbol", flat=True))
+
+    if request.method == "POST":
+        symbol = str(request.POST.get("symbol") or "").strip()
+        timeframe = str(request.POST.get("timeframe") or "M1").strip().upper()
+        raw_accuracy = request.POST.get("min_accuracy", "0.52")
+        try:
+            min_accuracy = float(raw_accuracy)
+        except (TypeError, ValueError):
+            min_accuracy = -1
+        if symbol not in symbols:
+            messages.error(request, "Choose an active, tradable instrument from the broker market catalogue.")
+        elif timeframe not in timeframe_choices:
+            messages.error(request, "Choose a supported training timeframe.")
+        elif not 0.50 <= min_accuracy <= 0.90:
+            messages.error(request, "Minimum validation accuracy must be between 50% and 90%.")
+        else:
+            try:
+                job = TrainingService().train(
+                    mode="manual", symbol=symbol, timeframe=timeframe, min_accuracy=min_accuracy,
+                )
+                if job is not None:
+                    job.user = request.user
+                    job.save(update_fields=["user"])
+                if job and job.status == "completed":
+                    messages.success(request, f"Training completed for {symbol} ({timeframe}). The validated model is now in the model registry.")
+                else:
+                    detail = (job.metrics or {}).get("error") if job else None
+                    messages.error(request, detail or f"No model for {symbol} ({timeframe}) passed the training and validation gates.")
+            except Exception:
+                logger.exception("Manual AI model training failed", extra={"symbol": symbol, "timeframe": timeframe, "user_id": request.user.pk})
+                messages.error(request, "Training could not be completed. Check the training activity details and application logs.")
+        return redirect("ai_training_page")
+
+    models = list(AIModel.objects.order_by("-created_at", "-id")[:20])
+    for model in models:
+        model.accuracy_percent = round(float(model.accuracy or 0) * 100, 1)
+    jobs = list(TrainingJob.objects.filter(user=request.user).select_related("model").order_by("-started_at", "-id")[:12])
+    for job in jobs:
+        job.accuracy_percent = round(float((job.metrics or {}).get("accuracy") or 0) * 100, 1)
+    model_stats = AIModel.objects.aggregate(average_accuracy=Avg("accuracy"))
+    job_stats = TrainingJob.objects.filter(user=request.user).aggregate(total_seconds=Sum("duration"))
+    return render(request, "ai_engine/training.html", {
+        "symbols": symbols, "timeframe_choices": timeframe_choices, "models": models, "training_jobs": jobs,
+        "total_models": AIModel.objects.count(),
+        "active_models": AIModel.objects.filter(status__in=("active", "champion")).count(),
+        "average_accuracy": (round(float(model_stats["average_accuracy"]) * 100, 1) if model_stats["average_accuracy"] is not None else None),
+        "total_training_seconds": job_stats["total_seconds"] or 0,
+        "latest_training_job": jobs[0] if jobs else None,
+    })
 
 
 def _discover_symbol(request, account=None):

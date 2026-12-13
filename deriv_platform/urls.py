@@ -17,6 +17,7 @@ from rest_framework_simplejwt.views import TokenRefreshView
 from apps.core.google_auth import google_login_start, google_login_callback
 from apps.core.dashboard_api import DashboardViewSet
 from apps.market_data.web_views import market_catalogue
+from apps.ai_engine.views import ai_training_page
 from apps.monitoring import views as monitoring_views
 from apps.market_data.signal_views import strategy_signals
 from apps.market_data.signals_workspace_api import signals_workspace_api
@@ -79,16 +80,8 @@ class CustomTokenRefreshView(TokenRefreshView):
     serializer_class = CustomTokenRefreshSerializer
 
 
-from apps.ai_engine.cloudflare_hooks import cloudflare_training_dispatch
-from apps.automation.cloudflare_hooks import cloudflare_task_dispatch, cloudflare_task_dispatch_health
-from apps.market_data.cloudflare_hooks import cloudflare_market_symbols, cloudflare_market_tick
 
 urlpatterns = [
-    path("api/internal/cloudflare/ai-training/", cloudflare_training_dispatch, name="cloudflare-ai-training-dispatch"),
-    path("api/internal/cloudflare/task-dispatch/", cloudflare_task_dispatch, name="cloudflare-task-dispatch"),
-    path("api/internal/cloudflare/task-dispatch/health/", cloudflare_task_dispatch_health, name="cloudflare-task-dispatch-health"),
-    path("api/internal/cloudflare/market-symbols/", cloudflare_market_symbols, name="cloudflare-market-symbols"),
-    path("api/internal/cloudflare/market-tick/", cloudflare_market_tick, name="cloudflare-market-tick"),
     path("health/", include("apps.health.urls")),
     path("admin/", admin.site.urls),
     path("", home, name="home"),
@@ -110,6 +103,7 @@ urlpatterns = [
     path("trading/ai/", include("apps.ai_engine.browser_urls")),
     path("backtesting/", login_required(backtesting_page), name="backtesting_page"),
     path("predictions/", login_required(predictions_page), name="predictions_page"),
+    path("ai-training/", ai_training_page, name="ai_training_page"),
     path("model-lab/", login_required(lambda request: render(request, "core/model_lab.html")), name="model_lab_page"),
     path("performance/", login_required(performance_center), name="performance_page"),
     path("settings/", login_required(settings_page), name="settings_page"),
