@@ -155,7 +155,7 @@ class BillingTerminalUiContractTests(SimpleTestCase):
         self.assertIn('data-api-root="/api/"', template)
         shell = Path("static/js/base_shell.js").read_text(encoding="utf-8")
         self.assertIn("syncActiveNavigation", shell)
-        self.assertNotIn("frontend_shell.js", str(Path("templates/base.html").read_text(encoding="utf-8")))
+        self.assertNotIn("frontend_shell.js", str(Path("apps/core/templates/base.html").read_text(encoding="utf-8")))
 
     def test_shared_api_client_is_the_mutation_owner(self):
         from pathlib import Path
@@ -255,7 +255,7 @@ class BillingTerminalUiContractTests(SimpleTestCase):
 
     def test_frontend_data_contract_cache_buster_matches_bearer_transport(self):
         from pathlib import Path
-        template = Path("templates/base.html").read_text(encoding="utf-8")
+        template = Path("apps/core/templates/base.html").read_text(encoding="utf-8")
         client = Path("static/js/core/frontend_data_contract.js").read_text(encoding="utf-8")
         self.assertIn("ensureApiAccessToken", client)
         self.assertIn("{% static 'js/core/frontend_data_contract.js' %}?v=20261106-session-origin-bootstrap1", template)
@@ -331,7 +331,7 @@ class BillingTerminalUiContractTests(SimpleTestCase):
         analysis_css = Path("static/css/analysis_reference_redesign.css").read_text(encoding="utf-8")
         analysis_template = Path("templates/core/analysis.html").read_text(encoding="utf-8")
         shared_picker = Path("static/js/market_picker_enhancement.js").read_text(encoding="utf-8")
-        base = Path("templates/base.html").read_text(encoding="utf-8")
+        base = Path("apps/core/templates/base.html").read_text(encoding="utf-8")
         api = Path("apps/analysis/views.py").read_text(encoding="utf-8")
         self.assertNotIn('analysis-markets-data', analysis_template, "Analysis must not bootstrap a second server-rendered instrument catalogue.")
         self.assertIn('id="symbol"', analysis_template)
@@ -468,7 +468,7 @@ class TerminalLegacyTransportContractTests(SimpleTestCase):
         self.assertNotIn("fetch(url, {credentials:'same-origin'", client)
         self.assertNotIn("X-CSRFToken", client)
         self.assertNotIn("csrftoken=", client)
-        template = Path("templates/base.html").read_text(encoding="utf-8")
+        template = Path("apps/core/templates/base.html").read_text(encoding="utf-8")
         self.assertIn("{% static 'js/live_broker_ui.js' %}?v=20261116-usd-active-account-repair2", template)
         self.assertNotIn("{% static 'js/live_broker_ui.js' %}?v=20260827-logoutmodal1", template)
 
@@ -652,7 +652,7 @@ class TerminalBrokerReadinessContractTests(SimpleTestCase):
 
     def test_global_anchored_dropdowns_replace_native_select_dialogs(self):
         from pathlib import Path
-        base = Path("templates/base.html").read_text(encoding="utf-8")
+        base = Path("apps/core/templates/base.html").read_text(encoding="utf-8")
         dropdowns = Path("static/js/anchored_selects.js").read_text(encoding="utf-8")
         styles = Path("static/css/anchored_selects.css").read_text(encoding="utf-8")
         self.assertIn("anchored_selects.js", base)
@@ -753,7 +753,7 @@ class WorkspaceTabsContractTests(SimpleTestCase):
         from pathlib import Path
         root = Path(__file__).resolve().parents[2]
         script = (root / "static/js/workspace_tabs.js").read_text()
-        base = (root / "templates/base.html").read_text()
+        base = (root / "apps/core/templates/base.html").read_text()
         self.assertIn("workspace_tabs.js", base)
         self.assertIn("data-workspace-tabs", script)
         self.assertIn("aria-selected", script)
@@ -773,7 +773,7 @@ class GlobalThemeShellContractTests(SimpleTestCase):
     def test_shared_theme_contract_is_loaded_after_all_global_and_page_shell_styles(self):
         from pathlib import Path
         root = Path(__file__).resolve().parents[2]
-        base = (root / "templates/base.html").read_text(encoding="utf-8")
+        base = (root / "apps/core/templates/base.html").read_text(encoding="utf-8")
         sidebar = (root / "static/css/sidebar_responsive_contract.css").read_text(encoding="utf-8")
         topbar = (root / "static/css/topbar_security_controls.css").read_text(encoding="utf-8")
         workspace = (root / "static/css/workspace_theme_contract.css").read_text(encoding="utf-8")
@@ -836,7 +836,7 @@ class GlobalThemeNavigationPersistenceRegressionTests(SimpleTestCase):
     def test_navigation_and_settings_scripts_have_fresh_cache_contracts(self):
         from pathlib import Path
         root = Path(__file__).resolve().parents[2]
-        base = (root / "templates/base.html").read_text(encoding="utf-8")
+        base = (root / "apps/core/templates/base.html").read_text(encoding="utf-8")
         settings = (root / "templates/core/settings.html").read_text(encoding="utf-8")
         self.assertIn("theme-navigation-stability3", base)
         self.assertIn("theme-preference-stability2", settings)
