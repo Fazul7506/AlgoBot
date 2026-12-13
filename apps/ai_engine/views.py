@@ -4,8 +4,10 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.admin.views.decorators import staff_member_required
+from django.contrib.auth.decorators import user_passes_test
 from django.shortcuts import redirect, render
+from django.http import JsonResponse
+from django.views.decorators.http import require_GET
 from django.db.models import Avg
 from django.utils import timezone
 from rest_framework import decorators, permissions, response, status, viewsets
@@ -35,8 +37,16 @@ class JWTAuthenticatedPermission(permissions.IsAuthenticated):
 
 
 class StaffOnlyPermission(permissions.IsAdminUser):
-    """Internal model governance and training are never user-facing."""
-    message = "AI governance and model training are restricted to staff."
+    """Internal model governance and read-only controls are staff-only."""
+    message = "AI governance is restricted to staff."
+
+
+class SuperuserOnlyPermission(permissions.IsAdminUser):
+    """Model training dispatch is reserved for Django administrators."""
+    message = "AI model training is restricted to administrators."
+
+    def has_permission(self, request, view):
+        return bool(super().has_permission(request, view) and request.user.is_superuser)
 
 
 class AIModelViewSet(viewsets.ReadOnlyModelViewSet):
@@ -157,7 +167,7 @@ def model_governance(request):
 
 
 @decorators.api_view(["POST"])
-@decorators.permission_classes([StaffOnlyPermission])
+@decorators.permission_classes([SuperuserOnlyPermission])
 @decorators.authentication_classes([JWTAuthentication, SessionAuthentication])
 def train(request):
     try:
@@ -171,9 +181,9 @@ def train(request):
         return response.Response({"detail": str(exc), "code": "AI_TRAINING_UNAVAILABLE"}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
 
-@staff_member_required(login_url="/login/")
+@user_passes_test(lambda user: user.is_authenticated and user.is_active and user.is_staff and user.is_superuser, login_url="/login/")
 def ai_training_page(request):
-    """Operator workspace for explicit, synchronous model-training runs."""
+    """Superuser-only workspace for explicit manual model-training runs."""
     from django.db.models import Avg, Sum
 
     timeframe_choices = ("M1", "M5", "M15", "M30", "H1", "H4", "D1")
@@ -188,7 +198,7 @@ def ai_training_page(request):
             min_accuracy = float(raw_accuracy)
         except (TypeError, ValueError):
             min_accuracy = -1
-        if symbol not in symbols:
+        if symbol != "__ALL__" and symbol not in symbols:
             messages.error(request, "Choose an active, tradable instrument from the broker market catalogue.")
         elif timeframe not in timeframe_choices:
             messages.error(request, "Choose a supported training timeframe.")
@@ -196,20 +206,28 @@ def ai_training_page(request):
             messages.error(request, "Minimum validation accuracy must be between 50% and 90%.")
         else:
             try:
-                job = TrainingService().train(
-                    mode="manual", symbol=symbol, timeframe=timeframe, min_accuracy=min_accuracy,
+                from .tasks import run_manual_training
+                selected_symbol = None if symbol == "__ALL__" else symbol
+                now = timezone.now()
+                job = TrainingJob.objects.create(
+                    user=request.user, status="pending", started_at=now,
+                    metrics={
+                        "mode": "manual", "symbol": selected_symbol, "timeframe": timeframe,
+                        "min_accuracy": min_accuracy, "symbols_total": 1 if selected_symbol else len(symbols),
+                        "completed_symbols": 0, "trained": 0, "skipped": 0,
+                        "progress_percent": 0, "results": {},
+                    },
                 )
-                if job is not None:
-                    job.user = request.user
-                    job.save(update_fields=["user"])
-                if job and job.status == "completed":
-                    messages.success(request, f"Training completed for {symbol} ({timeframe}). The validated model is now in the model registry.")
-                else:
-                    detail = (job.metrics or {}).get("error") if job else None
-                    messages.error(request, detail or f"No model for {symbol} ({timeframe}) passed the training and validation gates.")
+                run_manual_training.delay(job.pk, request.user.pk, selected_symbol, timeframe, min_accuracy)
+                messages.success(request, "Manual training was queued. Track its live progress and per-instrument results below.")
             except Exception:
-                logger.exception("Manual AI model training failed", extra={"symbol": symbol, "timeframe": timeframe, "user_id": request.user.pk})
-                messages.error(request, "Training could not be completed. Check the training activity details and application logs.")
+                logger.exception("Manual AI model training dispatch failed", extra={"symbol": symbol, "timeframe": timeframe, "user_id": request.user.pk})
+                if "job" in locals():
+                    job.status = "failed"
+                    job.completed_at = timezone.now()
+                    job.metrics = {**(job.metrics or {}), "error": "The internal training queue did not accept this manual run.", "progress_percent": 0}
+                    job.save(update_fields=["status", "completed_at", "metrics"])
+                messages.error(request, "The internal training queue is unavailable. No training was started; check worker and queue health.")
         return redirect("ai_training_page")
 
     models = list(AIModel.objects.order_by("-created_at", "-id")[:20])
@@ -220,6 +238,14 @@ def ai_training_page(request):
         job.accuracy_percent = round(float((job.metrics or {}).get("accuracy") or 0) * 100, 1)
     model_stats = AIModel.objects.aggregate(average_accuracy=Avg("accuracy"))
     job_stats = TrainingJob.objects.filter(user=request.user).aggregate(total_seconds=Sum("duration"))
+    chart_models = list(AIModel.objects.exclude(accuracy__isnull=True).order_by("created_at", "id")[:12])
+    chart_points = []
+    for index, model in enumerate(chart_models):
+        x = 16 + (284 * index / max(1, len(chart_models) - 1))
+        y = 160 - (float(model.accuracy) * 140)
+        chart_points.append({"x": round(x, 1), "y": round(y, 1), "accuracy": round(float(model.accuracy) * 100, 1), "name": model.name})
+    chart_svg_points = " ".join(f"{point['x']},{point['y']}" for point in chart_points)
+    latest_batch_results = (jobs[0].metrics or {}).get("results", {}) if jobs and isinstance((jobs[0].metrics or {}).get("results", {}), dict) else {}
     return render(request, "ai_engine/training.html", {
         "symbols": symbols, "timeframe_choices": timeframe_choices, "models": models, "training_jobs": jobs,
         "total_models": AIModel.objects.count(),
@@ -227,6 +253,31 @@ def ai_training_page(request):
         "average_accuracy": (round(float(model_stats["average_accuracy"]) * 100, 1) if model_stats["average_accuracy"] is not None else None),
         "total_training_seconds": job_stats["total_seconds"] or 0,
         "latest_training_job": jobs[0] if jobs else None,
+        "accuracy_chart_points": chart_points,
+        "accuracy_chart_svg_points": chart_svg_points,
+        "latest_accuracy_percent": chart_points[-1]["accuracy"] if chart_points else None,
+        "latest_batch_results": latest_batch_results,
+        "catalogue_count": len(symbols),
+        "latest_training_progress": int((jobs[0].metrics or {}).get("progress_percent", 0)) if jobs else 0,
+    })
+
+
+@user_passes_test(lambda user: user.is_authenticated and user.is_active and user.is_staff and user.is_superuser, login_url="/login/")
+@require_GET
+def ai_training_status(request):
+    job = TrainingJob.objects.filter(user=request.user).order_by("-started_at", "-id").first()
+    if job is None:
+        return JsonResponse({"status": "idle", "progress_percent": 0, "completed_symbols": 0, "symbols_total": 0})
+    metrics = job.metrics or {}
+    return JsonResponse({
+        "id": job.pk, "status": job.status,
+        "progress_percent": int(metrics.get("progress_percent", 0) or 0),
+        "completed_symbols": int(metrics.get("completed_symbols", 0) or 0),
+        "symbols_total": int(metrics.get("symbols_total", 0) or 0),
+        "trained": int(metrics.get("trained", 0) or 0),
+        "skipped": int(metrics.get("skipped", 0) or 0),
+        "current_symbol": metrics.get("current_symbol"),
+        "error": metrics.get("error"),
     })
 
 
