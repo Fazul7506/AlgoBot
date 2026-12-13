@@ -47,6 +47,20 @@ class ExecutionEngine:
         return account
 
     @staticmethod
+    def _assert_ai_execution_environment(account, execution_mode):
+        if execution_mode != "strategy_auto":
+            return
+        environment = str(getattr(account, "account_type", "") or "").strip().lower()
+        if environment == "demo":
+            return
+        if environment == "real" and bool(getattr(settings, "ALLOW_AI_LIVE_TRADING", False)):
+            return
+        raise PermissionError(
+            "AI-assisted autonomous execution is restricted to a verified demo account. "
+            "Live AI execution requires explicit ALLOW_AI_LIVE_TRADING approval after paper validation."
+        )
+
+    @staticmethod
     async def _assert_authoritative_account_async(user, account):
         if account is None or account.user_id != user.id: raise PermissionError('The selected broker account does not belong to this user')
         eligible = await asyncio.to_thread(lambda: account.is_connection_eligible)
@@ -97,7 +111,9 @@ class ExecutionEngine:
         authoritative before an order can enter the execution queue.
         """
         from apps.ai_engine.services import PredictionService, RecommendationService, ConsensusDecisionGate
-        account = self._assert_authoritative_account(user, data.get('broker_account')); context = context if context else self._ai_market_context(account, symbol, timeframe)
+        account = self._assert_authoritative_account(user, data.get('broker_account'))
+        self._assert_ai_execution_environment(account, "strategy_auto")
+        context = context if context else self._ai_market_context(account, symbol, timeframe)
         prediction = PredictionService().predict(symbol, timeframe, context); recommendation = RecommendationService().recommend(symbol, prediction)
         intended = data.get('direction'); approved, reason = ConsensusDecisionGate().validate(prediction, intended)
         if not approved: raise PermissionError(reason)
@@ -120,6 +136,7 @@ class ExecutionEngine:
         account = await asyncio.to_thread(BrokerAccount.objects.select_related('broker').get, pk=order.broker_account_id, user_id=order.user_id)
         await self._assert_authoritative_account_async(order.user, account)
         validation = getattr(order, 'validation_context', {}) or {}; consensus = validation.get('ai_consensus') or {}
+        self._assert_ai_execution_environment(account, validation.get('execution_mode'))
         if validation.get('execution_mode') == 'strategy_auto':
             decision = str(consensus.get('decision', '')).lower(); confidence = float(consensus.get('confidence', 0) or 0)
             if decision not in {'buy','sell'} or decision != str(order.direction).lower() or confidence < 65.0 or int(consensus.get('models_used', 0) or 0) < 1: raise PermissionError('Strategy ensemble consensus validation failed at execution boundary')
