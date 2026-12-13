@@ -9,8 +9,8 @@ from rest_framework import status
 from django.utils import timezone
 
 from apps.brokers.models import BrokerAccount, BrokerConnection
-from core.account_context import SESSION_KEY, clear_selected_account
-from core.services.oauth_service import DerivOAuthService
+from apps.core.account_context import SESSION_KEY, clear_selected_account
+from apps.core.services.oauth_service import DerivOAuthService
 
 logger = logging.getLogger("oauth")
 
