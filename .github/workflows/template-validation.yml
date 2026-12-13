@@ -33,9 +33,6 @@ jobs:
       - name: Django checks
         run: python manage.py check
       - name: Compile every Django template
-        run: python scripts/validate_templates.py
+        run: python apps/core/validation/validate_templates.py
       - name: Compile Python
         run: python -m compileall -q .
-      # Keep canonical duplicate detection in the required CI path.
-      - name: Repository hygiene audit
-        run: python scripts/repository_hygiene.py

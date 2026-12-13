@@ -8,7 +8,7 @@ from core.models import UserProfile
 class BillingTerminalUiContractTests(SimpleTestCase):
     def test_billing_dashboard_reference_is_responsive_and_keeps_live_data_contracts(self):
         from pathlib import Path
-        template = Path("templates/core/billing.html").read_text(encoding="utf-8")
+        template = Path("apps/core/templates/core/billing.html").read_text(encoding="utf-8")
         for marker in (
             "Billing &amp; Payments", "billing-summary-grid", "billing-plan-grid",
             "billing-payment-table", "billing-usage-grid", "billing-account-status",
@@ -42,7 +42,7 @@ class BillingTerminalUiContractTests(SimpleTestCase):
 
     def test_billing_template_keeps_enterprise_visible_and_quota_source_transparent(self):
         from pathlib import Path
-        template = Path("templates/core/billing.html").read_text(encoding="utf-8")
+        template = Path("apps/core/templates/core/billing.html").read_text(encoding="utf-8")
         self.assertIn("ENTERPRISE", template)
         self.assertIn("currency='USD'", template)
         self.assertIn("!Number.isFinite(raw)?0:raw", template)
@@ -72,7 +72,7 @@ class BillingTerminalUiContractTests(SimpleTestCase):
 
     def test_payment_provider_controls_show_provider_names_and_keep_accessible_labels(self):
         from pathlib import Path
-        template = Path("templates/core/billing.html").read_text(encoding="utf-8")
+        template = Path("apps/core/templates/core/billing.html").read_text(encoding="utf-8")
         self.assertIn("icons/payments/pesapal.svg", template)
         self.assertIn("EW5SO1YUyLv7luuQQdXwh1wLKa4.svg", template)
         self.assertIn("paypal-mark-color.svg", template)
@@ -87,7 +87,7 @@ class BillingTerminalUiContractTests(SimpleTestCase):
 
     def test_billing_uses_algobot_theme_tokens_and_single_column_mobile_plan_cards(self):
         from pathlib import Path
-        template = Path("templates/core/billing.html").read_text(encoding="utf-8")
+        template = Path("apps/core/templates/core/billing.html").read_text(encoding="utf-8")
         for token in ("var(--accent", "var(--panel", "var(--panel2", "var(--text", "var(--muted", "var(--line"):
             self.assertIn(token, template)
         self.assertIn("@media(max-width:850px)", template)
@@ -123,25 +123,25 @@ class BillingTerminalUiContractTests(SimpleTestCase):
         from pathlib import Path
 
         badge_include = '{% include "core/partials/intasend_trust_badge.html" %}'
-        self.assertIn(badge_include, Path("templates/core/billing.html").read_text(encoding="utf-8"))
-        success = Path("templates/core/billing_success.html").read_text(encoding="utf-8")
+        self.assertIn(badge_include, Path("apps/core/templates/core/billing.html").read_text(encoding="utf-8"))
+        success = Path("apps/core/templates/core/billing_success.html").read_text(encoding="utf-8")
         self.assertIn('{% if provider == "intasend" %}' + badge_include + "{% endif %}", success)
-        self.assertNotIn(badge_include, Path("templates/core/billing_cancel.html").read_text(encoding="utf-8"))
+        self.assertNotIn(badge_include, Path("apps/core/templates/core/billing_cancel.html").read_text(encoding="utf-8"))
 
     def test_billing_backend_catalogue_includes_enterprise_without_ui_role_filtering(self):
         from pathlib import Path
-        billing = Path("core/views_billing.py").read_text(encoding="utf-8")
+        billing = Path("apps/core/views_billing.py").read_text(encoding="utf-8")
         self.assertIn('"ENTERPRISE": _safe_price(getattr(settings, "ALGOBOT_ENTERPRISE_PRICE_CENTS", None))', billing)
         self.assertIn('\"paypal\": service.paypal_is_configured()', billing)
         self.assertIn('\"paypal_prices\":', billing)
-        template = Path("templates/core/billing.html").read_text(encoding="utf-8")
+        template = Path("apps/core/templates/core/billing.html").read_text(encoding="utf-8")
         self.assertNotIn("p.plan!=='ENTERPRISE'||admin", template)
         self.assertNotIn("if(name==='ENTERPRISE')", template)
         self.assertIn('data-checkout-plan="${esc(name)}"', template)
 
     def test_billing_checkout_is_csrf_protected_post_not_get_navigation(self):
         from pathlib import Path
-        template = Path("templates/core/billing.html").read_text(encoding="utf-8")
+        template = Path("apps/core/templates/core/billing.html").read_text(encoding="utf-8")
         self.assertIn('id="billing-checkout-form"', template)
         self.assertIn('method="post"', template)
         self.assertIn("{% csrf_token %}", template)
@@ -150,12 +150,12 @@ class BillingTerminalUiContractTests(SimpleTestCase):
 
     def test_terminal_template_uses_canonical_shell_navigation(self):
         from pathlib import Path
-        template = Path("templates/core/trading.html").read_text(encoding="utf-8")
+        template = Path("apps/core/templates/core/trading.html").read_text(encoding="utf-8")
         self.assertIn('data-page="trading-terminal"', template)
         self.assertIn('data-api-root="/api/"', template)
         shell = Path("static/js/base_shell.js").read_text(encoding="utf-8")
         self.assertIn("syncActiveNavigation", shell)
-        self.assertNotIn("frontend_shell.js", str(Path("templates/base.html").read_text(encoding="utf-8")))
+        self.assertNotIn("frontend_shell.js", str(Path("apps/core/templates/base.html").read_text(encoding="utf-8")))
 
     def test_shared_api_client_is_the_mutation_owner(self):
         from pathlib import Path
@@ -255,7 +255,7 @@ class BillingTerminalUiContractTests(SimpleTestCase):
 
     def test_frontend_data_contract_cache_buster_matches_bearer_transport(self):
         from pathlib import Path
-        template = Path("templates/base.html").read_text(encoding="utf-8")
+        template = Path("apps/core/templates/base.html").read_text(encoding="utf-8")
         client = Path("static/js/core/frontend_data_contract.js").read_text(encoding="utf-8")
         self.assertIn("ensureApiAccessToken", client)
         self.assertIn("{% static 'js/core/frontend_data_contract.js' %}?v=20261106-session-origin-bootstrap1", template)
@@ -272,8 +272,8 @@ class BillingTerminalUiContractTests(SimpleTestCase):
 
     def test_active_broker_websocket_scopes_events_to_the_http_session_account(self):
         from pathlib import Path
-        consumer = Path("core/broker_events.py").read_text(encoding="utf-8")
-        portfolio = Path("core/broker_resource_consumers.py").read_text(encoding="utf-8")
+        consumer = Path("apps/core/broker_events.py").read_text(encoding="utf-8")
+        portfolio = Path("apps/core/broker_resource_consumers.py").read_text(encoding="utf-8")
         routing = Path("deriv_platform/routing.py").read_text(encoding="utf-8")
         positions = Path("static/js/positions.js").read_text(encoding="utf-8")
         self.assertIn("get_active_account_for_session", consumer)
@@ -299,7 +299,7 @@ class BillingTerminalUiContractTests(SimpleTestCase):
         self.assertIn("const [models, preds] = await Promise.allSettled([", client)
         self.assertIn("Staff only", client, "The page must not misrepresent staff-only training job data as a user-accessible metric.")
         self.assertIn("new MutationObserver(() => cleanupLegacy())", client, "Legacy shell scripts must not reintroduce duplicate page headings.")
-        predictions_template = Path("templates/core/predictions.html").read_text(encoding="utf-8")
+        predictions_template = Path("apps/core/templates/core/predictions.html").read_text(encoding="utf-8")
         self.assertIn("js/deriv_market_asset_manifest.js", predictions_template)
         self.assertIn("js/market_asset_registry.js", predictions_template)
         self.assertIn("js/predictions_workspace_fix.js", predictions_template)
@@ -329,9 +329,9 @@ class BillingTerminalUiContractTests(SimpleTestCase):
         from pathlib import Path
         analysis = Path("static/js/analysis_workspace.js").read_text(encoding="utf-8")
         analysis_css = Path("static/css/analysis_reference_redesign.css").read_text(encoding="utf-8")
-        analysis_template = Path("templates/core/analysis.html").read_text(encoding="utf-8")
+        analysis_template = Path("apps/core/templates/core/analysis.html").read_text(encoding="utf-8")
         shared_picker = Path("static/js/market_picker_enhancement.js").read_text(encoding="utf-8")
-        base = Path("templates/base.html").read_text(encoding="utf-8")
+        base = Path("apps/core/templates/base.html").read_text(encoding="utf-8")
         api = Path("apps/analysis/views.py").read_text(encoding="utf-8")
         self.assertNotIn('analysis-markets-data', analysis_template, "Analysis must not bootstrap a second server-rendered instrument catalogue.")
         self.assertIn('id="symbol"', analysis_template)
@@ -435,14 +435,14 @@ class BillingTerminalUiContractTests(SimpleTestCase):
         self.assertIn('const marketIcon = item', picker)
         self.assertIn('const enhanceDisplay = node', picker)
         self.assertIn('select[data-history-symbol]', picker)
-        history_template = Path("templates/core/trade_history.html").read_text(encoding="utf-8")
+        history_template = Path("apps/core/templates/core/trade_history.html").read_text(encoding="utf-8")
         self.assertIn('Market<select data-history-symbol>', history_template)
 
     def test_server_rendered_market_attribution_uses_display_names(self):
         from pathlib import Path
-        portfolio_views = Path("core/views_portfolio_v2.py").read_text(encoding="utf-8")
-        performance_template = Path("templates/core/performance_center.html").read_text(encoding="utf-8")
-        postmortem_template = Path("templates/core/trade_postmortems.html").read_text(encoding="utf-8")
+        portfolio_views = Path("apps/core/views_portfolio_v2.py").read_text(encoding="utf-8")
+        performance_template = Path("apps/core/templates/core/performance_center.html").read_text(encoding="utf-8")
+        postmortem_template = Path("apps/core/templates/core/trade_postmortems.html").read_text(encoding="utf-8")
         self.assertIn('row["display_name"] = market_names.get', portfolio_views)
         self.assertIn('trade.display_name = market_names.get', portfolio_views)
         self.assertIn('{{ trade.display_name|default:trade.symbol|default:"Market instrument" }}', performance_template)
@@ -468,7 +468,7 @@ class TerminalLegacyTransportContractTests(SimpleTestCase):
         self.assertNotIn("fetch(url, {credentials:'same-origin'", client)
         self.assertNotIn("X-CSRFToken", client)
         self.assertNotIn("csrftoken=", client)
-        template = Path("templates/base.html").read_text(encoding="utf-8")
+        template = Path("apps/core/templates/base.html").read_text(encoding="utf-8")
         self.assertIn("{% static 'js/live_broker_ui.js' %}?v=20261116-usd-active-account-repair2", template)
         self.assertNotIn("{% static 'js/live_broker_ui.js' %}?v=20260827-logoutmodal1", template)
 
@@ -602,7 +602,7 @@ class TerminalBrokerReadinessContractTests(SimpleTestCase):
     def test_terminal_ai_discards_results_for_changed_account_market_or_timeframe(self):
         from pathlib import Path
         ai = Path("static/js/trading_terminal_ai.js").read_text(encoding="utf-8")
-        template = Path("templates/core/trading.html").read_text(encoding="utf-8")
+        template = Path("apps/core/templates/core/trading.html").read_text(encoding="utf-8")
         self.assertIn("const context={symbol,accountId:String(account.id),timeframe:selectedTimeframe}", ai)
         self.assertIn("String(currentAccount?.id||'')!==context.accountId", ai)
         self.assertIn("selectedTimeframe!==context.timeframe", ai)
@@ -612,7 +612,7 @@ class TerminalBrokerReadinessContractTests(SimpleTestCase):
     def test_terminal_preview_displays_broker_estimate_and_submits_duration(self):
         from pathlib import Path
         terminal = Path("static/js/trading_terminal.js").read_text(encoding="utf-8")
-        template = Path("templates/core/trading.html").read_text(encoding="utf-8")
+        template = Path("apps/core/templates/core/trading.html").read_text(encoding="utf-8")
         self.assertIn('name="duration"', template)
         self.assertIn('name="duration_unit"', template)
         self.assertIn('data-order-preview-result', template)
@@ -636,7 +636,7 @@ class TerminalBrokerReadinessContractTests(SimpleTestCase):
 
     def test_free_plan_is_system_managed_and_does_not_offer_cancellation(self):
         from pathlib import Path
-        template = Path("templates/core/billing.html").read_text(encoding="utf-8")
+        template = Path("apps/core/templates/core/billing.html").read_text(encoding="utf-8")
         self.assertIn("Free plan · managed by AlgoBot", template)
         self.assertIn("cancelButton.hidden=freePlan", template)
         self.assertIn("Included usage limits are enforced automatically", template)
@@ -644,7 +644,7 @@ class TerminalBrokerReadinessContractTests(SimpleTestCase):
 
     def test_payment_provider_buttons_use_image_logos_not_letter_placeholders(self):
         from pathlib import Path
-        template = Path("templates/core/billing.html").read_text(encoding="utf-8")
+        template = Path("apps/core/templates/core/billing.html").read_text(encoding="utf-8")
         self.assertIn("icons/payments/pesapal.svg", template)
         self.assertIn('src="https://framerusercontent.com/images/EW5SO1YUyLv7luuQQdXwh1wLKa4.svg', template)
         self.assertNotIn('aria-hidden="true">P</span>', template)
@@ -652,7 +652,7 @@ class TerminalBrokerReadinessContractTests(SimpleTestCase):
 
     def test_global_anchored_dropdowns_replace_native_select_dialogs(self):
         from pathlib import Path
-        base = Path("templates/base.html").read_text(encoding="utf-8")
+        base = Path("apps/core/templates/base.html").read_text(encoding="utf-8")
         dropdowns = Path("static/js/anchored_selects.js").read_text(encoding="utf-8")
         styles = Path("static/css/anchored_selects.css").read_text(encoding="utf-8")
         self.assertIn("anchored_selects.js", base)
@@ -678,7 +678,7 @@ class ProductionReliabilityFrontendContractTests(SimpleTestCase):
         self.assertIn("focus to retry", script)
         self.assertIn("timeout=25000", script)
         self.assertIn("result[2].value===null", script)
-        template = Path("templates/core/backtesting.html").read_text(encoding="utf-8")
+        template = Path("apps/core/templates/core/backtesting.html").read_text(encoding="utf-8")
         self.assertIn("v=20261104-queue-recovery1", template)
 
     def test_frontend_contract_coalesces_repeated_catalog_and_account_reads(self):
@@ -714,7 +714,7 @@ class ProductionReliabilityFrontendContractTests(SimpleTestCase):
 class BillingIndependentLoadingContractTests(SimpleTestCase):
     def test_plan_catalogue_does_not_wait_for_subscription_and_entitlement_reads(self):
         from pathlib import Path
-        template = Path("templates/core/billing.html").read_text(encoding="utf-8")
+        template = Path("apps/core/templates/core/billing.html").read_text(encoding="utf-8")
         self.assertIn("Promise.allSettled", template)
         self.assertIn("api('/billing/status/')", template)
         self.assertIn("api('/billing/entitlements/')", template)
@@ -730,8 +730,8 @@ class BillingIndependentLoadingContractTests(SimpleTestCase):
 class WorkspaceTabsContractTests(SimpleTestCase):
     def test_backtesting_job_status_separates_queued_from_running(self):
         from pathlib import Path
-        root = Path(__file__).resolve().parents[2]
-        template = (root / "templates/core/backtesting.html").read_text()
+        root = Path(__file__).resolve().parents[3]
+        template = (root / "apps/core/templates/core/backtesting.html").read_text()
         script = (root / "static/js/backtesting_workspace_fix.js").read_text()
         self.assertIn("data-backtest-pending", template)
         self.assertIn("data-backtest-pending", script)
@@ -740,7 +740,7 @@ class WorkspaceTabsContractTests(SimpleTestCase):
 
     def test_enterprise_workspace_bootstrap_does_not_call_missing_legacy_account_menu(self):
         from pathlib import Path
-        script = (Path(__file__).resolve().parents[2] / "static/js/enterprise_templates.js").read_text()
+        script = (Path(__file__).resolve().parents[3] / "static/js/enterprise_templates.js").read_text()
         self.assertNotIn("accountMenu();", script)
         self.assertNotIn("async function tradingTerminal(", script)
         self.assertNotIn("function drawCandles(", script)
@@ -751,16 +751,16 @@ class WorkspaceTabsContractTests(SimpleTestCase):
 
     def test_billing_and_developer_navigation_use_in_place_workspace_tabs(self):
         from pathlib import Path
-        root = Path(__file__).resolve().parents[2]
+        root = Path(__file__).resolve().parents[3]
         script = (root / "static/js/workspace_tabs.js").read_text()
-        base = (root / "templates/base.html").read_text()
+        base = (root / "apps/core/templates/base.html").read_text()
         self.assertIn("workspace_tabs.js", base)
         self.assertIn("data-workspace-tabs", script)
         self.assertIn("aria-selected", script)
         self.assertIn("history.replaceState", script)
         for name, ids in (
-            ("templates/core/billing.html", ("billing-overview", "billing-plans", "billing-invoices", "billing-payments", "billing-usage", "billing-settings")),
-            ("templates/developer/dashboard.html", ("dev-overview", "dev-api-keys", "dev-documentation", "dev-webhooks", "dev-code-examples", "dev-sandbox")),
+            ("apps/core/templates/core/billing.html", ("billing-overview", "billing-plans", "billing-invoices", "billing-payments", "billing-usage", "billing-settings")),
+            ("apps/developer/templates/developer/dashboard.html", ("dev-overview", "dev-api-keys", "dev-documentation", "dev-webhooks", "dev-code-examples", "dev-sandbox")),
         ):
             template = (root / name).read_text()
             self.assertIn("data-workspace-tab-content", template)
@@ -772,8 +772,8 @@ class WorkspaceTabsContractTests(SimpleTestCase):
 class GlobalThemeShellContractTests(SimpleTestCase):
     def test_shared_theme_contract_is_loaded_after_all_global_and_page_shell_styles(self):
         from pathlib import Path
-        root = Path(__file__).resolve().parents[2]
-        base = (root / "templates/base.html").read_text(encoding="utf-8")
+        root = Path(__file__).resolve().parents[3]
+        base = (root / "apps/core/templates/base.html").read_text(encoding="utf-8")
         sidebar = (root / "static/css/sidebar_responsive_contract.css").read_text(encoding="utf-8")
         topbar = (root / "static/css/topbar_security_controls.css").read_text(encoding="utf-8")
         workspace = (root / "static/css/workspace_theme_contract.css").read_text(encoding="utf-8")
@@ -794,7 +794,7 @@ class GlobalThemeShellContractTests(SimpleTestCase):
 
     def test_shared_navigation_menu_has_theme_aware_icon_and_open_states(self):
         from pathlib import Path
-        root = Path(__file__).resolve().parents[2]
+        root = Path(__file__).resolve().parents[3]
         css = "".join((root / path).read_text(encoding="utf-8") for path in (
             "static/css/sidebar_responsive_contract.css",
             "static/css/topbar_security_controls.css",
@@ -812,7 +812,7 @@ class GlobalThemeShellContractTests(SimpleTestCase):
 class GlobalThemeNavigationPersistenceRegressionTests(SimpleTestCase):
     def test_local_explicit_theme_preference_wins_over_stale_account_response(self):
         from pathlib import Path
-        shell = (Path(__file__).resolve().parents[2] / "static/js/base_shell.js").read_text(encoding="utf-8")
+        shell = (Path(__file__).resolve().parents[3] / "static/js/base_shell.js").read_text(encoding="utf-8")
         self.assertIn(
             "const preference=validThemes.has(stored)?stored:(validThemes.has(prefs.theme)?prefs.theme:(validThemes.has(current)?current:'dark'));",
             shell,
@@ -820,7 +820,7 @@ class GlobalThemeNavigationPersistenceRegressionTests(SimpleTestCase):
 
     def test_inflight_preferences_response_never_broadcasts_stale_theme(self):
         from pathlib import Path
-        shell = (Path(__file__).resolve().parents[2] / "static/js/base_shell.js").read_text(encoding="utf-8")
+        shell = (Path(__file__).resolve().parents[3] / "static/js/base_shell.js").read_text(encoding="utf-8")
         self.assertIn("let effectivePrefs=prefs;", shell)
         self.assertIn("effectivePrefs={...prefs,theme:validThemes.has(latest)?latest:document.documentElement.dataset.theme};", shell)
         self.assertIn("detail:effectivePrefs", shell)
@@ -829,14 +829,14 @@ class GlobalThemeNavigationPersistenceRegressionTests(SimpleTestCase):
 
     def test_settings_page_uses_local_theme_before_server_default(self):
         from pathlib import Path
-        script = (Path(__file__).resolve().parents[2] / "static/js/core/settings_preferences.js").read_text(encoding="utf-8")
+        script = (Path(__file__).resolve().parents[3] / "static/js/core/settings_preferences.js").read_text(encoding="utf-8")
         self.assertIn("const effectiveTheme = ['light','dark','system'].includes(storedTheme) ? storedTheme", script)
         self.assertIn("(['light','dark','system'].includes(prefs.theme) ? prefs.theme", script)
 
     def test_navigation_and_settings_scripts_have_fresh_cache_contracts(self):
         from pathlib import Path
-        root = Path(__file__).resolve().parents[2]
-        base = (root / "templates/base.html").read_text(encoding="utf-8")
-        settings = (root / "templates/core/settings.html").read_text(encoding="utf-8")
+        root = Path(__file__).resolve().parents[3]
+        base = (root / "apps/core/templates/base.html").read_text(encoding="utf-8")
+        settings = (root / "apps/core/templates/core/settings.html").read_text(encoding="utf-8")
         self.assertIn("theme-navigation-stability3", base)
         self.assertIn("theme-preference-stability2", settings)

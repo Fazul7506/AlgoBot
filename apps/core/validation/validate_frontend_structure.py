@@ -2,8 +2,8 @@
 from pathlib import Path
 import re
 
-ROOT = Path(__file__).resolve().parents[1]
-TEMPLATE_ROOT = ROOT / "templates"
+ROOT = Path(__file__).resolve().parents[3]
+TEMPLATE_ROOTS = sorted((ROOT / "apps").glob("*/templates"))
 STATIC_JS = ROOT / "static" / "js"
 
 EXTENDS_RE = re.compile(r"\{\%\s*extends\s+['\"]")
@@ -14,7 +14,7 @@ API_CLIENT_PATH = "static/js/core/api_client.js"
 
 def validate_templates() -> list[str]:
     errors: list[str] = []
-    for path in sorted(TEMPLATE_ROOT.rglob("*.html")):
+    for path in sorted(path for root in TEMPLATE_ROOTS for path in root.rglob("*.html")):
         text = path.read_text(encoding="utf-8")
         match = EXTENDS_RE.search(text)
         if not match:

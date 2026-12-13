@@ -33,7 +33,7 @@ jobs:
           EVIDENCE_COMMIT="$(python -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["commit_sha"])' "$DRAFT/readiness.json")"
           git cat-file -e "$EVIDENCE_COMMIT^{commit}"
           git merge-base --is-ancestor "$EVIDENCE_COMMIT" HEAD
-          python scripts/validate_broker_readiness.py "$DRAFT/readiness.json" --commit "$EVIDENCE_COMMIT"
+          python apps/brokers/tooling/validate_broker_readiness.py "$DRAFT/readiness.json" --commit "$EVIDENCE_COMMIT"
           {
             echo "## Broker readiness evidence passed"
             echo

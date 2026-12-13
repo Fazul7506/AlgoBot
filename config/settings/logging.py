@@ -18,13 +18,12 @@ LOGGING = {
         },
     },
     "filters": {
-        "wordpress_probe": {"()": "core.middleware.wordpress_probe.WordPressProbeLogFilter"},
         "sensitive_query": {"()": "core.middleware.sensitive_query_log.SensitiveQueryLogFilter"},
     },
     "handlers": {
-        "console": {"level": "INFO", "class": "logging.StreamHandler", "formatter": "verbose", "filters": ["wordpress_probe", "sensitive_query"]},
+        "console": {"level": "INFO", "class": "logging.StreamHandler", "formatter": "verbose", "filters": ["sensitive_query"]},
         "mission_control_db": {"level": "INFO", "class": "apps.monitoring.logging_handlers.MissionControlDatabaseHandler"},
-        "django_file": {"level": "INFO", "class": "logging.handlers.RotatingFileHandler", "filters": ["wordpress_probe", "sensitive_query"], "filename": LOG_DIR / "django.log", "maxBytes": 10485760, "backupCount": 10, "formatter": "json"},
+        "django_file": {"level": "INFO", "class": "logging.handlers.RotatingFileHandler", "filters": ["sensitive_query"], "filename": LOG_DIR / "django.log", "maxBytes": 10485760, "backupCount": 10, "formatter": "json"},
         "oauth_file": {"level": "INFO", "class": "logging.handlers.RotatingFileHandler", "filters": ["sensitive_query"], "filename": LOG_DIR / "oauth.log", "maxBytes": 10485760, "backupCount": 10, "formatter": "json"},
         "broker_file": {"level": "INFO", "class": "logging.handlers.RotatingFileHandler", "filters": ["sensitive_query"], "filename": LOG_DIR / "broker.log", "maxBytes": 10485760, "backupCount": 10, "formatter": "json"},
         "trading_file": {"level": "INFO", "class": "logging.handlers.RotatingFileHandler", "filters": ["sensitive_query"], "filename": LOG_DIR / "trading.log", "maxBytes": 10485760, "backupCount": 10, "formatter": "json"},

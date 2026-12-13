@@ -57,8 +57,8 @@ jobs:
           python -m pip install -r requirements/base.txt pytest
       - name: Generate untrusted draft and run static gate
         run: |
-          python scripts/generate_broker_draft.py
-          python scripts/validate_broker_draft.py "apps/brokers/generated_drafts/$BROKER_SLUG"
+          python apps/brokers/tooling/generate_broker_draft.py
+          python apps/brokers/tooling/validate_broker_draft.py "apps/brokers/generated_drafts/$BROKER_SLUG"
       - name: Run focused broker integration tests
         run: |
           python manage.py test \

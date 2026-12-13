@@ -11,7 +11,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]
 OUTPUT = ROOT / "static/js/deriv_market_asset_manifest.js"
 PAGES = [
     ("synthetic-indices", "derived-indices"),
