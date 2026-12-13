@@ -5,7 +5,7 @@ from django.shortcuts import redirect
 from django.urls import Resolver404, resolve, reverse
 from django.utils import timezone
 
-from core.models import UserProfile
+from apps.core.models import UserProfile
 
 
 class TwoFactorEnforcementMiddleware:
