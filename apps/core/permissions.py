@@ -6,7 +6,7 @@ Django middleware which cannot see a JWT-authenticated principal.
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import BasePermission
 
-from core.broker_onboarding import has_authorized_broker_connection, has_verified_account_email
+from apps.core.broker_onboarding import has_authorized_broker_connection, has_verified_account_email
 
 
 class BrokerOnboardingRequired(BasePermission):
