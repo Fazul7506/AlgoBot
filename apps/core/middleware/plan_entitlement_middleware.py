@@ -2,7 +2,7 @@
 from __future__ import annotations
 from django.http import JsonResponse
 from django.utils import timezone
-from core.billing_entitlements import EXECUTION_METHODS, EXECUTION_PATH_PREFIXES, check, effective_plan, FEATURE_LABELS, reset_at
+from apps.core.billing_entitlements import EXECUTION_METHODS, EXECUTION_PATH_PREFIXES, check, effective_plan, FEATURE_LABELS, reset_at
 
 def rate_limit_response_data(user, metric, window, current, limit):
     plan=effective_plan(user); reset=reset_at(window); retry_after=max(0,int((reset-timezone.now()).total_seconds())); remaining=None if limit<0 else max(0,limit-current); label=FEATURE_LABELS.get(metric,metric.replace("_"," "))
