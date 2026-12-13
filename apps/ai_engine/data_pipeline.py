@@ -1,5 +1,171 @@
-{
-  "exit_code": 0,
-  "output": "\"\"\"Broker-agnostic AI training data pipeline.\n\nAll research data comes from the persisted canonical market_data.Candle store.\nBroker APIs are ingestion sources, never a training/research data source.\n\"\"\"\nfrom __future__ import annotations\n\nfrom datetime import timedelta\nimport logging\nimport math\nfrom typing import Any\n\nfrom django.utils import timezone\n\nfrom apps.market_data.models import Tick\nfrom apps.market_data.services import MarketDataService\nfrom apps.market_data.historical import normalize_timeframe\nfrom apps.market_data.research_data import ResearchDataService\n\n\nlogger = logging.getLogger(__name__)\n\n\ndef clean_candle_rows(rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, int]]:\n    \"\"\"Validate broker OHLCV structure and unique chronological timestamps.\n\n    This deliberately does not interpolate gaps or discard structurally valid\n    extreme moves: synthetic-market spikes can be genuine broker observations.\n    \"\"\"\n    cleaned: list[dict[str, Any]] = []\n    invalid = 0\n    duplicates = 0\n    previous_epoch = None\n    for row in rows:\n        try:\n            values = {name: float(row[name]) for name in (\"open\", \"high\", \"low\", \"close\")}\n            epoch = int(row[\"epoch\"])\n            volume_raw = row.get(\"volume\")\n            volume = None if volume_raw is None else float(volume_raw)\n            if not all(math.isfinite(value) for value in values.values()):\n                raise ValueError(\"non_finite_ohlc\")\n            if any(value <= 0 for value in values.values()):\n                raise ValueError(\"non_positive_ohlc\")\n            if values[\"high\"] < max(values[\"open\"], values[\"close\"], values[\"low\"]):\n                raise ValueError(\"invalid_high\")\n            if values[\"low\"] > min(values[\"open\"], values[\"close\"], values[\"high\"]):\n                raise ValueError(\"invalid_low\")\n            if volume is not None and (not math.isfinite(volume) or volume < 0):\n                raise ValueError(\"invalid_volume\")\n            if epoch < 0:\n                raise ValueError(\"invalid_epoch\")\n        except (KeyError, TypeError, ValueError, OverflowError):\n            invalid += 1\n            continue\n        if previous_epoch is not None and epoch <= previous_epoch:\n            if epoch == previous_epoch:\n                duplicates += 1\n            else:\n                invalid += 1\n            continue\n        cleaned.append({**row, **values, \"volume\": volume, \"epoch\": epoch})\n        previous_epoch = epoch\n    return cleaned, {\"invalid_rows_discarded\": invalid, \"duplicate_timestamps_discarded\": duplicates}\n\n\n\n\nclass AIDataPipeline:\n    \"\"\"Read canonical persisted broker data and prepare deterministic datasets.\"\"\"\n\n    MIN_CANDLES = 250\n\n    def __init__(self):\n        self.research_data = ResearchDataService()\n\n    def snapshot(self, timeframe=\"M1\", lookback_hours=168, symbol=None):\n        timeframe = normalize_timeframe(timeframe)\n        cutoff_epoch = int((timezone.now() - timedelta(hours=lookback_hours)).timestamp())\n        if symbol:\n            market = self.research_data.market(symbol)\n            rows = self.research_data.candles(\n                market.symbol, timeframe, limit=10000, start_epoch=cutoff_epoch\n            )\n            return [\n                {\"broker\": market.broker, \"symbol\": market.symbol, \"timeframe\": timeframe, **row}\n                for row in rows\n            ]\n\n        rows = []\n        for market in MarketDataService.symbols.catalogue(\n            active=True, tradable=True\n        ).iterator():\n            try:\n                candles = self.research_data.candles(\n                    market.symbol, timeframe, limit=10000, start_epoch=cutoff_epoch\n                )\n            except ValueError as exc:\n                # Eligibility can change during a long scan; skip only this symbol.\n                logger.warning(\"ai_data_pipeline.symbol_skipped symbol=%s reason=%s\", market.symbol, str(exc)[:200])\n                continue\n            rows.extend(\n                {\"broker\": market.broker, \"symbol\": market.symbol, \"timeframe\": timeframe, **row}\n                for row in candles\n            )\n        return rows\n\n    def health(self, timeframe=\"M1\"):\n        timeframe = normalize_timeframe(timeframe)\n        cutoff_epoch = int((timezone.now() - timedelta(hours=1)).timestamp())\n        result = []\n        for item in MarketDataService.symbols.catalogue(\n            active=True, tradable=True\n        ).iterator():\n            try:\n                candles = self.research_data.candles(\n                    item.symbol, timeframe, limit=10000, start_epoch=cutoff_epoch\n                )\n                latest = self.research_data.latest(item.symbol, timeframe)\n            except ValueError as exc:\n                logger.warning(\"ai_data_health.symbol_skipped symbol=%s reason=%s\", item.symbol, str(exc)[:200])\n                continue\n            ticks = Tick.objects.filter(symbol=item, epoch__gte=cutoff_epoch).count()\n            result.append({\n                \"broker\": item.broker,\n                \"symbol\": item.symbol,\n                \"candles_last_hour\": len(candles),\n                \"ticks_last_hour\": ticks,\n                \"latest_candle_epoch\": latest[\"epoch\"] if latest else None,\n                \"ready\": bool(candles),\n            })\n        return result\n\n    def training_summary(self, timeframe=\"M1\", lookback_hours=168):\n        timeframe = normalize_timeframe(timeframe)\n        rows = self.snapshot(timeframe=timeframe, lookback_hours=lookback_hours)\n        return {\n            \"timeframe\": timeframe,\n            \"lookback_hours\": lookback_hours,\n            \"rows\": len(rows),\n            \"brokers\": sorted({row[\"broker\"] for row in rows}),\n            \"symbols\": sorted({row[\"symbol\"] for row in rows}),\n            \"ready\": len(rows) >= self.MIN_CANDLES,\n        }\n\n    def dataset(self, symbol, timeframe=\"M1\", limit=5000):\n        \"\"\"Return chronologically ordered persisted OHLCV rows for model construction.\"\"\"\n        canonical = normalize_timeframe(timeframe)\n        raw = self.research_data.candles(symbol, canonical, limit=limit)\n        cleaned, quality = clean_candle_rows(raw)\n        self.last_dataset_quality = quality\n        if quality[\"invalid_rows_discarded\"] or quality[\"duplicate_timestamps_discarded\"]:\n            logger.warning(\n                \"ai_training_candle_quality_filter\",\n                extra={\"symbol\": symbol, \"timeframe\": canonical, **quality},\n            )\n        return cleaned\n\n    def dataset_metadata(self, symbol, timeframe=\"M1\") -> dict[str, Any]:\n        \"\"\"Return provenance identifying the canonical persisted research source.\"\"\"\n        timeframe = normalize_timeframe(timeframe)\n        market_symbol = self.research_data.market(symbol)\n        latest = self.research_data.latest(symbol, timeframe)\n        return {\n            \"broker\": market_symbol.broker,\n            \"symbol\": market_symbol.symbol,\n            \"timeframe\": timeframe,\n            \"source\": \"market_data.Candle\",\n            \"storage\": \"database\",\n            \"latest_epoch\": latest[\"epoch\"] if latest else None,\n            \"generated_at\": timezone.now().isoformat(),\n        }\n",
-  "cpu_ns": 13098000
-}
+"""Broker-agnostic AI training data pipeline.
+
+All research data comes from the persisted canonical market_data.Candle store.
+Broker APIs are ingestion sources, never a training/research data source.
+"""
+from __future__ import annotations
+
+from datetime import timedelta
+import logging
+import math
+from typing import Any
+
+from django.utils import timezone
+
+from apps.market_data.models import Tick
+from apps.market_data.services import MarketDataService
+from apps.market_data.historical import normalize_timeframe
+from apps.market_data.research_data import ResearchDataService
+
+
+logger = logging.getLogger(__name__)
+
+
+def clean_candle_rows(rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Validate broker OHLCV structure and unique chronological timestamps.
+
+    This deliberately does not interpolate gaps or discard structurally valid
+    extreme moves: synthetic-market spikes can be genuine broker observations.
+    """
+    cleaned: list[dict[str, Any]] = []
+    invalid = 0
+    duplicates = 0
+    previous_epoch = None
+    for row in rows:
+        try:
+            values = {name: float(row[name]) for name in ("open", "high", "low", "close")}
+            epoch = int(row["epoch"])
+            volume_raw = row.get("volume")
+            volume = None if volume_raw is None else float(volume_raw)
+            if not all(math.isfinite(value) for value in values.values()):
+                raise ValueError("non_finite_ohlc")
+            if any(value <= 0 for value in values.values()):
+                raise ValueError("non_positive_ohlc")
+            if values["high"] < max(values["open"], values["close"], values["low"]):
+                raise ValueError("invalid_high")
+            if values["low"] > min(values["open"], values["close"], values["high"]):
+                raise ValueError("invalid_low")
+            if volume is not None and (not math.isfinite(volume) or volume < 0):
+                raise ValueError("invalid_volume")
+            if epoch < 0:
+                raise ValueError("invalid_epoch")
+        except (KeyError, TypeError, ValueError, OverflowError):
+            invalid += 1
+            continue
+        if previous_epoch is not None and epoch <= previous_epoch:
+            if epoch == previous_epoch:
+                duplicates += 1
+            else:
+                invalid += 1
+            continue
+        cleaned.append({**row, **values, "volume": volume, "epoch": epoch})
+        previous_epoch = epoch
+    return cleaned, {"invalid_rows_discarded": invalid, "duplicate_timestamps_discarded": duplicates}
+
+
+
+
+class AIDataPipeline:
+    """Read canonical persisted broker data and prepare deterministic datasets."""
+
+    MIN_CANDLES = 250
+
+    def __init__(self):
+        self.research_data = ResearchDataService()
+
+    def snapshot(self, timeframe="M1", lookback_hours=168, symbol=None):
+        timeframe = normalize_timeframe(timeframe)
+        cutoff_epoch = int((timezone.now() - timedelta(hours=lookback_hours)).timestamp())
+        if symbol:
+            market = self.research_data.market(symbol)
+            rows = self.research_data.candles(
+                market.symbol, timeframe, limit=10000, start_epoch=cutoff_epoch
+            )
+            return [
+                {"broker": market.broker, "symbol": market.symbol, "timeframe": timeframe, **row}
+                for row in rows
+            ]
+
+        rows = []
+        for market in MarketDataService.symbols.catalogue(
+            active=True, tradable=True
+        ).iterator():
+            try:
+                candles = self.research_data.candles(
+                    market.symbol, timeframe, limit=10000, start_epoch=cutoff_epoch
+                )
+            except ValueError as exc:
+                # Eligibility can change during a long scan; skip only this symbol.
+                logger.warning("ai_data_pipeline.symbol_skipped symbol=%s reason=%s", market.symbol, str(exc)[:200])
+                continue
+            rows.extend(
+                {"broker": market.broker, "symbol": market.symbol, "timeframe": timeframe, **row}
+                for row in candles
+            )
+        return rows
+
+    def health(self, timeframe="M1"):
+        timeframe = normalize_timeframe(timeframe)
+        cutoff_epoch = int((timezone.now() - timedelta(hours=1)).timestamp())
+        result = []
+        for item in MarketDataService.symbols.catalogue(
+            active=True, tradable=True
+        ).iterator():
+            try:
+                candles = self.research_data.candles(
+                    item.symbol, timeframe, limit=10000, start_epoch=cutoff_epoch
+                )
+                latest = self.research_data.latest(item.symbol, timeframe)
+            except ValueError as exc:
+                logger.warning("ai_data_health.symbol_skipped symbol=%s reason=%s", item.symbol, str(exc)[:200])
+                continue
+            ticks = Tick.objects.filter(symbol=item, epoch__gte=cutoff_epoch).count()
+            result.append({
+                "broker": item.broker,
+                "symbol": item.symbol,
+                "candles_last_hour": len(candles),
+                "ticks_last_hour": ticks,
+                "latest_candle_epoch": latest["epoch"] if latest else None,
+                "ready": bool(candles),
+            })
+        return result
+
+    def training_summary(self, timeframe="M1", lookback_hours=168):
+        timeframe = normalize_timeframe(timeframe)
+        rows = self.snapshot(timeframe=timeframe, lookback_hours=lookback_hours)
+        return {
+            "timeframe": timeframe,
+            "lookback_hours": lookback_hours,
+            "rows": len(rows),
+            "brokers": sorted({row["broker"] for row in rows}),
+            "symbols": sorted({row["symbol"] for row in rows}),
+            "ready": len(rows) >= self.MIN_CANDLES,
+        }
+
+    def dataset(self, symbol, timeframe="M1", limit=5000):
+        """Return chronologically ordered persisted OHLCV rows for model construction."""
+        canonical = normalize_timeframe(timeframe)
+        raw = self.research_data.candles(symbol, canonical, limit=limit)
+        cleaned, quality = clean_candle_rows(raw)
+        self.last_dataset_quality = quality
+        if quality["invalid_rows_discarded"] or quality["duplicate_timestamps_discarded"]:
+            logger.warning(
+                "ai_training_candle_quality_filter",
+                extra={"symbol": symbol, "timeframe": canonical, **quality},
+            )
+        return cleaned
+
+    def dataset_metadata(self, symbol, timeframe="M1") -> dict[str, Any]:
+        """Return provenance identifying the canonical persisted research source."""
+        timeframe = normalize_timeframe(timeframe)
+        market_symbol = self.research_data.market(symbol)
+        latest = self.research_data.latest(symbol, timeframe)
+        return {
+            "broker": market_symbol.broker,
+            "symbol": market_symbol.symbol,
+            "timeframe": timeframe,
+            "source": "market_data.Candle",
+            "storage": "database",
+            "latest_epoch": latest["epoch"] if latest else None,
+            "generated_at": timezone.now().isoformat(),
+        }
