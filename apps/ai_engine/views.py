@@ -275,8 +275,11 @@ def ai_training_page(request):
         chart_points.append({"x": round(x, 1), "y": round(y, 1), "accuracy": round(float(model.accuracy) * 100, 1), "name": model.name})
     chart_svg_points = " ".join(f"{point['x']},{point['y']}" for point in chart_points)
     latest_batch_results = (jobs[0].metrics or {}).get("results", {}) if jobs and isinstance((jobs[0].metrics or {}).get("results", {}), dict) else {}
+    from apps.ai_engine.services import ExecutionQualityReviewService
+    execution_quality = ExecutionQualityReviewService().summarize(request.user)
     return render(request, "ai_engine/training.html", {
         "symbols": symbols, "timeframe_choices": timeframe_choices, "models": models, "training_jobs": jobs,
+        "execution_quality": execution_quality,
         "total_models": AIModel.objects.count(),
         "active_models": AIModel.objects.filter(status__in=("active", "champion")).count(),
         "average_accuracy": (round(float(model_stats["average_accuracy"]) * 100, 1) if model_stats["average_accuracy"] is not None else None),
