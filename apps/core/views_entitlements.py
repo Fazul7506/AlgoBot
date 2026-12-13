@@ -1,7 +1,7 @@
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from core.billing_entitlements import PLAN_ENTITLEMENTS, entitlement_payload
+from apps.core.billing_entitlements import PLAN_ENTITLEMENTS, entitlement_payload
 
 
 @api_view(["GET"])
