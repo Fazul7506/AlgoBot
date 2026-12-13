@@ -138,7 +138,7 @@ for (const instrument of [
   assert(resolved.status === 'missing', instrument.symbol + ' must not receive shared generic or unverified artwork');
   assert(api.renderIcon(instrument).includes('market-avatar-unmapped'), instrument.symbol + ' receives neutral fallback until instrument-specific official artwork is verified');
 }
-const syncScript = fs.readFileSync('scripts/sync_deriv_market_asset_manifest.py','utf8');
+const syncScript = fs.readFileSync('apps/market_data/tooling/sync_deriv_market_asset_manifest.py','utf8');
 assert(syncScript.includes('load_existing_official_media_entries'), 'manifest sync preserves manually verified modern Deriv synthetic SVG entries');
 assert(syncScript.includes('("stocks-and-indices", "stocks")'), 'manifest sync scrapes the official individual-stock catalogue as well as stock indices');
 assert(syncScript.includes('("synthetic-indices", "derived-indices/synthetic-indices")'), 'manifest sync scrapes the current official synthetic-indices catalogue');
