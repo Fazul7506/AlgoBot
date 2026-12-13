@@ -1,4 +1,8 @@
-"""Compile all templates discovered through Django's installed-app template loader."""
+"""Compile every Django template owned by an AlgoBot application.
+
+Third-party package templates are deliberately excluded: their optional tag
+libraries and runtime integrations are validated by their owning dependencies.
+"""
 from pathlib import Path
 import os
 import sys
@@ -9,42 +13,35 @@ if str(PROJECT_ROOT) not in sys.path:
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "deriv_platform.settings")
 
 import django
-from django.template import TemplateDoesNotExist, engines
-from django.template.utils import get_app_template_dirs
-from django.template.exceptions import TemplateSyntaxError
+from django.template import TemplateSyntaxError, engines
 
 
 def main() -> int:
     django.setup()
     engine = engines["django"]
-    roots = [Path(root) for root in get_app_template_dirs("templates")]
-    files = sorted({path for root in roots if root.is_dir() for path in root.rglob("*.html")})
+    app_root = PROJECT_ROOT / "apps"
+    template_roots = sorted(path for path in app_root.glob("*/templates") if path.is_dir())
+    files = sorted(file for root in template_roots for file in root.rglob("*.html"))
     if not files:
         print("No app-owned Django templates found.")
         return 1
+
     failures = []
-    checked = set()
     for path in files:
-        for root in roots:
-            try:
-                name = path.relative_to(root).as_posix()
-            except ValueError:
-                continue
-            if name in checked:
-                break
-            checked.add(name)
-            try:
-                engine.get_template(name)
-            except (TemplateDoesNotExist, TemplateSyntaxError) as exc:
-                failures.append(f"{name}: {type(exc).__name__}: {exc}")
-            except Exception as exc:
-                failures.append(f"{name}: {type(exc).__name__}: {exc}")
-            break
+        try:
+            # Compile each physical file directly. Resolving by template name
+            # could silently compile a same-named template from another app.
+            engine.from_string(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, TemplateSyntaxError) as exc:
+            failures.append(f"{path.relative_to(PROJECT_ROOT)}: {type(exc).__name__}: {exc}")
+        except Exception as exc:
+            failures.append(f"{path.relative_to(PROJECT_ROOT)}: {type(exc).__name__}: {exc}")
+
     if failures:
-        print("Template compilation failures:")
-        print("\n".join(failures))
+        print("App-owned template compilation failures:")
+        print("\\n".join(failures))
         return 1
-    print(f"Compiled {len(checked)} app-owned Django templates successfully.")
+    print(f"Compiled {len(files)} app-owned Django templates successfully.")
     return 0
 
 
