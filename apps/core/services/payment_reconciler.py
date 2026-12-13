@@ -8,8 +8,8 @@ from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from core.models import Invoice, Payment, PaymentWebhookEvent, ReferralReward, Subscription
-from core.services.payment_service import PaymentService
+from apps.core.models import Invoice, Payment, PaymentWebhookEvent, ReferralReward, Subscription
+from apps.core.services.payment_service import PaymentService
 
 
 class PaymentReconciler:
@@ -268,7 +268,7 @@ class PaymentReconciler:
         if not configured or str(data.get("challenge", "")) != configured:
             return None
         if data.get("subscription_id") and isinstance(data.get("payments"), list):
-            from core.models import Subscription
+            from apps.core.models import Subscription
             subscription = Subscription.objects.filter(provider_subscription_id=str(data["subscription_id"])).select_related("user").first()
             if not subscription:
                 invoice = Invoice.objects.filter(metadata__subscription_id=str(data["subscription_id"])).select_related("user").order_by("-created_at").first()
