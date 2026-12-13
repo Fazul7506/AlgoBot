@@ -1,5 +1,40 @@
-{
-  "exit_code": 0,
-  "output": "import logging\nfrom types import SimpleNamespace\nfrom unittest.mock import patch\n\nfrom django.test import SimpleTestCase\n\nfrom apps.core.middleware.mission_control import MissionControlRequestLoggingMiddleware\n\n\nclass MissionControlRequestLoggingTests(SimpleTestCase):\n    def _run(self, status_code, elapsed_ms, path=\"/api/brokers/accounts/\"):\n        request = SimpleNamespace(\n            path_info=path,\n            method=\"GET\",\n            request_id=\"test-request\",\n            headers={},\n        )\n        response = SimpleNamespace(status_code=status_code, data={})\n        middleware = MissionControlRequestLoggingMiddleware(lambda _request: response)\n        with patch(\"apps.core.middleware.mission_control.time.perf_counter\", side_effect=[1.0, 1.0 + elapsed_ms / 1000]):\n            with self.assertLogs(\"algobot.requests\") as captured:\n                middleware(request)\n        return captured.records[0]\n\n    def test_moderately_slow_success_is_info_not_warning(self):\n        record = self._run(200, 1500)\n        self.assertEqual(record.levelno, logging.INFO)\n        self.assertEqual(record.error_category, \"slow_request\")\n\n    def test_very_slow_success_remains_warning(self):\n        record = self._run(200, 6000)\n        self.assertEqual(record.levelno, logging.WARNING)\n\n    def test_server_error_remains_error(self):\n        record = self._run(500, 1500)\n        self.assertEqual(record.levelno, logging.ERROR)\n\n    def test_client_error_remains_warning(self):\n        record = self._run(400, 100)\n        self.assertEqual(record.levelno, logging.WARNING)\n",
-  "cpu_ns": 12377000
-}
+import logging
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from django.test import SimpleTestCase
+
+from apps.core.middleware.mission_control import MissionControlRequestLoggingMiddleware
+
+
+class MissionControlRequestLoggingTests(SimpleTestCase):
+    def _run(self, status_code, elapsed_ms, path="/api/brokers/accounts/"):
+        request = SimpleNamespace(
+            path_info=path,
+            method="GET",
+            request_id="test-request",
+            headers={},
+        )
+        response = SimpleNamespace(status_code=status_code, data={})
+        middleware = MissionControlRequestLoggingMiddleware(lambda _request: response)
+        with patch("apps.core.middleware.mission_control.time.perf_counter", side_effect=[1.0, 1.0 + elapsed_ms / 1000]):
+            with self.assertLogs("algobot.requests") as captured:
+                middleware(request)
+        return captured.records[0]
+
+    def test_moderately_slow_success_is_info_not_warning(self):
+        record = self._run(200, 1500)
+        self.assertEqual(record.levelno, logging.INFO)
+        self.assertEqual(record.error_category, "slow_request")
+
+    def test_very_slow_success_remains_warning(self):
+        record = self._run(200, 6000)
+        self.assertEqual(record.levelno, logging.WARNING)
+
+    def test_server_error_remains_error(self):
+        record = self._run(500, 1500)
+        self.assertEqual(record.levelno, logging.ERROR)
+
+    def test_client_error_remains_warning(self):
+        record = self._run(400, 100)
+        self.assertEqual(record.levelno, logging.WARNING)
