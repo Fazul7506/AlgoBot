@@ -8,7 +8,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from core.models import PasswordResetToken, UserProfile
+from apps.core.models import PasswordResetToken, UserProfile
 
 
 class Command(BaseCommand):
