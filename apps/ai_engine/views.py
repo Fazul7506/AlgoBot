@@ -171,7 +171,13 @@ def model_governance(request):
 @decorators.authentication_classes([JWTAuthentication, SessionAuthentication])
 def train(request):
     try:
-        job = TrainingService().train(mode=request.data.get("mode", "manual"))
+        job = TrainingService().train(
+            mode=request.data.get("mode", "manual"),
+            symbol=request.data.get("symbol"),
+            timeframe=request.data.get("timeframe", "M1"),
+            min_accuracy=float(request.data.get("min_accuracy", 0.52)),
+            round_trip_cost_bps=float(request.data.get("round_trip_cost_bps", 0)),
+        )
         if job is not None:
             job.user = request.user
             job.save(update_fields=["user"])
@@ -194,16 +200,23 @@ def ai_training_page(request):
         symbol = str(request.POST.get("symbol") or "").strip()
         timeframe = str(request.POST.get("timeframe") or "M1").strip().upper()
         raw_accuracy = request.POST.get("min_accuracy", "0.52")
+        raw_cost_bps = request.POST.get("round_trip_cost_bps", "0")
         try:
             min_accuracy = float(raw_accuracy)
         except (TypeError, ValueError):
             min_accuracy = -1
+        try:
+            round_trip_cost_bps = float(raw_cost_bps)
+        except (TypeError, ValueError):
+            round_trip_cost_bps = -1
         if symbol != "__ALL__" and symbol not in symbols:
             messages.error(request, "Choose an active, tradable instrument from the broker market catalogue.")
         elif timeframe not in timeframe_choices:
             messages.error(request, "Choose a supported training timeframe.")
-        elif not 0.50 <= min_accuracy <= 0.90:
-            messages.error(request, "Minimum validation accuracy must be between 50% and 90%.")
+        elif not 0.50 <= min_accuracy <= 0.60:
+            messages.error(request, "Diagnostic accuracy floor must be between 50% and 60%.")
+        elif not 0 < round_trip_cost_bps <= 500:
+            messages.error(request, "Provide a positive round-trip cost estimate up to 500 basis points; zero-cost promotion is disabled.")
         else:
             try:
                 from .tasks import run_manual_training
@@ -213,12 +226,12 @@ def ai_training_page(request):
                     user=request.user, status="pending", started_at=now,
                     metrics={
                         "mode": "manual", "symbol": selected_symbol, "timeframe": timeframe,
-                        "min_accuracy": min_accuracy, "symbols_total": 1 if selected_symbol else len(symbols),
+                        "min_accuracy": min_accuracy, "round_trip_cost_bps": round_trip_cost_bps, "cost_assumption_source": "administrator_supplied_estimate", "symbols_total": 1 if selected_symbol else len(symbols),
                         "completed_symbols": 0, "trained": 0, "skipped": 0,
                         "progress_percent": 0, "results": {},
                     },
                 )
-                run_manual_training.delay(job.pk, request.user.pk, selected_symbol, timeframe, min_accuracy)
+                run_manual_training.delay(job.pk, request.user.pk, selected_symbol, timeframe, min_accuracy, round_trip_cost_bps)
                 messages.success(request, "Manual training was queued. Track its live progress and per-instrument results below.")
             except Exception:
                 logger.exception("Manual AI model training dispatch failed", extra={"symbol": symbol, "timeframe": timeframe, "user_id": request.user.pk})

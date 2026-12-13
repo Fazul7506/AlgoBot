@@ -21,6 +21,23 @@ FEATURES = tuple(MODEL_FEATURE_NAMES)
 TIMEFRAME_ALIASES = {"M1": "1m", "M2": "2m", "M5": "5m", "M10": "10m", "M15": "15m", "M30": "30m", "H1": "1h", "H4": "4h", "D1": "1d"}
 
 
+
+class CalibratedProbabilityModel:
+    """Pickle-safe estimator wrapper with a chronological Platt calibrator."""
+
+    def __init__(self, estimator, calibrator):
+        self.estimator = estimator
+        self.calibrator = calibrator
+
+    def predict_proba(self, X):
+        raw = self.estimator.predict_proba(X)[:, 1]
+        calibrated = self.calibrator.predict_proba(raw.reshape(-1, 1))[:, 1]
+        return np.column_stack((1.0 - calibrated, calibrated))
+
+    def predict(self, X):
+        return (self.predict_proba(X)[:, 1] >= 0.5).astype(int)
+
+
 def normalize_timeframe(timeframe: str) -> str:
     value = str(timeframe or "M1").strip()
     canonical = TIMEFRAME_ALIASES.get(value.upper(), value.lower())
@@ -61,8 +78,10 @@ def _candidate_factories():
 class MarketModelTrainer:
     """Train, walk-forward validate, and promote broker-independent models."""
 
-    def train_symbol(self, symbol: str, timeframe: str = "M1", min_accuracy: float = 0.52) -> dict[str, Any]:
+    def train_symbol(self, symbol: str, timeframe: str = "M1", min_accuracy: float = 0.52, round_trip_cost_bps: float = 0.0) -> dict[str, Any]:
         timeframe = normalize_timeframe(timeframe)
+        if not np.isfinite(round_trip_cost_bps) or round_trip_cost_bps <= 0:
+            raise ValueError("A positive administrator-supplied round-trip cost estimate is required for promotion-grade training")
         dataset = build_direction_dataset(symbol, timeframe)
         X, y, returns = dataset.X, dataset.y, dataset.next_returns
         if len(X) < 200 or len(np.unique(y)) < 2:
@@ -71,12 +90,12 @@ class MarketModelTrainer:
         candidates = _candidate_factories()
         results = []
         for algorithm, factory in candidates:
-            validation = walk_forward_validate(factory, X, y, returns, folds=5)
+            validation = walk_forward_validate(factory, X, y, returns, folds=5, label_end_indices=dataset.label_end_indices, sample_start_indices=dataset.sample_start_indices, cost_bps=round_trip_cost_bps, min_probability=0.55)
             aggregate = validation["aggregate"]
-            if aggregate["accuracy"] < min_accuracy:
+            if aggregate["accuracy"] < min_accuracy or aggregate["expectancy"] <= 0 or aggregate["coverage"] < 0.05:
                 logger.info("Candidate failed accuracy gate", extra={"symbol": symbol, "algorithm": algorithm, "accuracy": aggregate["accuracy"]})
                 continue
-            score = (aggregate["accuracy"] * 0.30) + (aggregate["f1"] * 0.15) + (aggregate["sharpe"] * 0.20) + (aggregate["expectancy"] * 1000.0 * 0.20) + (min(aggregate["profit_factor"], 5.0) / 5.0 * 0.15)
+            score = (aggregate["expectancy"] * 0.35) + (aggregate["sharpe"] * 0.20) + (min(aggregate["profit_factor"], 5.0) / 5.0 * 0.15) + (aggregate["accuracy"] * 0.10) + (aggregate["f1"] * 0.05) + (aggregate["coverage"] * 0.05) + ((1.0 - min(aggregate.get("expected_calibration_error", 1.0), 1.0)) * 0.10)
             results.append((algorithm, factory, validation, float(score)))
 
         if not results:
@@ -89,8 +108,18 @@ class MarketModelTrainer:
         model_dir = Path(tempfile.mkdtemp(prefix="algobot-model-training-"))
         with transaction.atomic():
             job = TrainingJob.objects.create(status="running", started_at=timezone.now())
-            model = best_factory()
-            model.fit(X, y)
+            # Fit the deployable estimator on the earlier observations and
+            # calibrate probabilities on a strictly later, held-out slice.
+            from sklearn.linear_model import LogisticRegression
+            calibration_size = max(25, int(len(X) * 0.20))
+            if len(X) - calibration_size < 100 or len(np.unique(y[-calibration_size:])) < 2:
+                raise ValueError("Insufficient chronological holdout data to calibrate model probabilities")
+            estimator = best_factory()
+            estimator.fit(X[:-calibration_size], y[:-calibration_size])
+            calibration_raw = estimator.predict_proba(X[-calibration_size:])[:, 1]
+            calibrator = LogisticRegression(solver="lbfgs", random_state=42)
+            calibrator.fit(calibration_raw.reshape(-1, 1), y[-calibration_size:])
+            model = CalibratedProbabilityModel(estimator, calibrator)
             version = timezone.now().strftime("%Y%m%d%H%M%S")
             path = model_dir / f"{symbol}_{timeframe}_{best_algorithm}_{version}.pkl"
             _atomic_dump(model, path)
@@ -102,6 +131,10 @@ class MarketModelTrainer:
                 "sharpe": aggregate["sharpe"], "sortino": aggregate["sortino"], "total_return": aggregate["total_return"],
                 "samples": int(len(X)), "feature_count": len(FEATURES), "feature_set": list(FEATURES),
                 "walk_forward_folds": best_validation["folds"], "promotion_score": best_score,
+                "round_trip_cost_bps": float(round_trip_cost_bps),
+                "brier_score": aggregate.get("brier_score"), "log_loss": aggregate.get("log_loss"),
+                "expected_calibration_error": aggregate.get("expected_calibration_error"),
+                "coverage": aggregate.get("coverage"),
             }
             name = f"{symbol}-{timeframe}-{best_algorithm}"
             model_metadata = {
@@ -110,7 +143,9 @@ class MarketModelTrainer:
                 "validation": metrics,
                 "dataset": dataset.metadata,
                 "knowledge_source": "canonical_market_data_and_prediction_outcomes",
-                "training_target": "next_candle_direction",
+                "training_target": "triple_barrier_first_touch_direction",
+                "cost_assumption": {"round_trip_bps": float(round_trip_cost_bps), "source": "administrator_supplied_estimate", "broker_verified": False},
+                "probability_calibration": "chronological_platt_scaling_holdout",
                 "selection": "walk_forward_champion_challenger",
             }
             stored = upload_model_artifacts(
@@ -151,7 +186,7 @@ class MarketModelTrainer:
             job.save(update_fields=["model", "status", "completed_at", "duration", "metrics"])
         return job.metrics
 
-    def train_active_symbols(self, timeframe: str = "M1", min_accuracy: float = 0.52) -> dict[str, Any]:
+    def train_active_symbols(self, timeframe: str = "M1", min_accuracy: float = 0.52, round_trip_cost_bps: float = 0.0) -> dict[str, Any]:
         from apps.market_data.services import MarketDataService
         timeframe = normalize_timeframe(timeframe)
         results = {}
@@ -159,7 +194,7 @@ class MarketModelTrainer:
             active=True, tradable=True
         ).values_list("symbol", flat=True):
             try:
-                results[symbol] = self.train_symbol(symbol, timeframe, min_accuracy)
+                results[symbol] = self.train_symbol(symbol, timeframe, min_accuracy, round_trip_cost_bps)
             except Exception as exc:
                 logger.warning("AI training skipped", extra={"symbol": symbol, "timeframe": timeframe, "error": str(exc)})
                 results[symbol] = {"status": "skipped", "error": str(exc)}
