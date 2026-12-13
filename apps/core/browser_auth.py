@@ -21,10 +21,10 @@ from django.db import IntegrityError, transaction
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from core.auth_redirects import first_safe_auth_destination
+from apps.core.auth_redirects import first_safe_auth_destination
 
-from core.models import BotSettings, GoogleIdentity, PasswordResetToken, Subscription, UserProfile
-from core.auth_rate_limit import allow_auth_attempt
+from apps.core.models import BotSettings, GoogleIdentity, PasswordResetToken, Subscription, UserProfile
+from apps.core.auth_rate_limit import allow_auth_attempt
 
 logger = logging.getLogger("account_auth")
 RESET_TTL = timedelta(hours=1)
@@ -132,8 +132,8 @@ def login_page(request):
         request.session.get("broker_onboarding_next", ""),
     )
     if request.user.is_authenticated:
-        from core.broker_onboarding import has_authorized_broker_connection, has_verified_account_email
-        from core.profile_completion import profile_is_complete
+        from apps.core.broker_onboarding import has_authorized_broker_connection, has_verified_account_email
+        from apps.core.profile_completion import profile_is_complete
         if not profile_is_complete(request.user):
             return redirect("profile_completion_page")
         if not has_verified_account_email(request.user):
@@ -153,7 +153,7 @@ def login_page(request):
         identifier_allowed = allow_auth_attempt(request, "password-login", identifier, limit=10, window=900)
         ip_allowed = allow_auth_attempt(request, "password-login-ip", "", limit=30, window=900)
         if not identifier_allowed or not ip_allowed:
-            from core.auth_audit import record_auth_event
+            from apps.core.auth_audit import record_auth_event
             record_auth_event(request, action="Login throttled", outcome="blocked", identifier=identifier)
             messages.error(request, "Too many sign-in attempts. Please wait and try again.")
             return _render(request, "login", identifier=identifier)
@@ -170,14 +170,14 @@ def login_page(request):
                     if matches.count() == 1:
                         user = authenticate(request, username=matches.first().get_username(), password=password)
         if user is None:
-            from core.auth_audit import record_auth_event
+            from apps.core.auth_audit import record_auth_event
             record_auth_event(request, action="Login failed", outcome="failed", identifier=identifier)
             request.session.pop("algobot_pending_2fa_user_id", None)
             messages.error(request, "The username/email or password is incorrect.")
             return _render(request, "login", identifier=identifier)
         pending_2fa_user_id = request.session.get("algobot_pending_2fa_user_id")
         if pending_2fa_user_id and str(pending_2fa_user_id) != str(user.pk):
-            from core.auth_audit import record_auth_event
+            from apps.core.auth_audit import record_auth_event
             record_auth_event(request, action="Login failed", outcome="failed", user=user)
             request.session.pop("algobot_pending_2fa_user_id", None)
             messages.error(request, "The username/email or password is incorrect.")
@@ -198,15 +198,15 @@ def login_page(request):
             return redirect("two_factor_challenge_page")
         request.session.pop("algobot_pending_2fa_user_id", None)
         auth_login(request, user)
-        from core.auth_audit import record_auth_event
+        from apps.core.auth_audit import record_auth_event
         record_auth_event(request, action="Login successful", outcome="success", user=user)
         if profile.two_factor_enabled:
             request.session["algobot_mfa_verified_user_id"] = user.pk
         UserProfile.objects.update_or_create(user=user, defaults={"last_login_at": timezone.now()})
-        from core.profile_completion import profile_is_complete
+        from apps.core.profile_completion import profile_is_complete
         if not profile_is_complete(user):
             return redirect("profile_completion_page")
-        from core.broker_onboarding import has_authorized_broker_connection
+        from apps.core.broker_onboarding import has_authorized_broker_connection
         safe_destination = first_safe_auth_destination(
             request,
             request.POST.get("next"),
@@ -238,7 +238,7 @@ def register_page(request):
     if requested_next:
         request.session["broker_onboarding_next"] = requested_next
     if request.user.is_authenticated:
-        from core.broker_onboarding import has_authorized_broker_connection, has_verified_account_email
+        from apps.core.broker_onboarding import has_authorized_broker_connection, has_verified_account_email
         if not has_verified_account_email(request.user):
             request.session[PENDING_VERIFICATION_EMAIL_SESSION_KEY] = request.user.email
             messages.info(request, "Verify your AlgoBot email before continuing.")
@@ -653,7 +653,7 @@ def two_factor_challenge_page(request):
         messages.error(request, "That sign-in challenge is no longer valid. Please sign in again.")
         return redirect("login_page")
     if request.method == "POST":
-        from core.services.two_factor_service import verify_user_code
+        from apps.core.services.two_factor_service import verify_user_code
         code = request.POST.get("two_factor_code") or ""
         allowed = allow_auth_attempt(request, "two-factor-challenge", str(user.pk), limit=10, window=900)
         ip_allowed = allow_auth_attempt(request, "two-factor-challenge-ip", "", limit=30, window=900)
@@ -662,7 +662,7 @@ def two_factor_challenge_page(request):
                 "error": "Too many verification attempts. Wait before trying again."
             }, status=429)
         if not verify_user_code(profile, code, consume_recovery=True):
-            from core.auth_audit import record_auth_event
+            from apps.core.auth_audit import record_auth_event
             record_auth_event(request, action="Two-factor verification failed", outcome="failed", user=user)
             return render(request, "core/two_factor_challenge.html", {
                 "error": "The authenticator or recovery code is invalid."
@@ -681,10 +681,10 @@ def two_factor_challenge_page(request):
         if google_destination == "dashboard":
             request.session["google_existing_login_dashboard"] = True
             return redirect("dashboard_page")
-        from core.profile_completion import profile_is_complete
+        from apps.core.profile_completion import profile_is_complete
         if not profile_is_complete(user):
             return redirect("profile_completion_page")
-        from core.broker_onboarding import has_authorized_broker_connection, has_verified_account_email
+        from apps.core.broker_onboarding import has_authorized_broker_connection, has_verified_account_email
         if not has_verified_account_email(user):
             request.session[PENDING_VERIFICATION_EMAIL_SESSION_KEY] = user.email
             return redirect("verify_email_page")
