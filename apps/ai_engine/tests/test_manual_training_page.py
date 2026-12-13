@@ -60,7 +60,7 @@ class ManualAITrainingPageTests(TestCase):
             broker="deriv", is_active=True, is_tradable=True,
         )
         response = self.client.post(reverse("ai_training_page"), {
-            "symbol": "__ALL__", "timeframe": "M5", "min_accuracy": "0.55", "round_trip_cost_bps": "8.5",
+            "symbol": "__ALL__", "timeframe": "M5", "min_accuracy": "55", "round_trip_cost_bps": "8.5",
         })
         self.assertRedirects(response, reverse("ai_training_page"))
         job = TrainingJob.objects.get(user=self.user)
@@ -76,12 +76,29 @@ class ManualAITrainingPageTests(TestCase):
             broker="deriv", is_active=True, is_tradable=True,
         )
         response = self.client.post(reverse("ai_training_page"), {
-            "symbol": "R_10", "timeframe": "M5", "min_accuracy": "0.60", "round_trip_cost_bps": "8",
+            "symbol": "R_10", "timeframe": "M5", "min_accuracy": "60", "round_trip_cost_bps": "8",
         })
         self.assertRedirects(response, reverse("ai_training_page"))
         job = TrainingJob.objects.get(user=self.user)
         train.assert_called_once_with(job.pk, self.user.pk, "R_10", "M5", 0.60, 8.0)
         self.assertEqual(job.status, "pending")
+
+    @patch("apps.ai_engine.tasks.run_manual_training.delay")
+    def test_manual_submission_rejects_accuracy_outside_slider_bounds(self, train):
+        self.client.force_login(self.user)
+        MarketSymbol.objects.create(
+            symbol="R_10", display_name="Volatility 10 Index", market="synthetic",
+            broker="deriv", is_active=True, is_tradable=True,
+        )
+        for invalid_accuracy in ("49", "61", "0.49", "0.61"):
+            with self.subTest(min_accuracy=invalid_accuracy):
+                response = self.client.post(reverse("ai_training_page"), {
+                    "symbol": "R_10", "timeframe": "M1",
+                    "min_accuracy": invalid_accuracy, "round_trip_cost_bps": "8",
+                })
+                self.assertRedirects(response, reverse("ai_training_page"))
+        train.assert_not_called()
+        self.assertFalse(TrainingJob.objects.filter(user=self.user).exists())
 
     def test_celery_beat_does_not_schedule_model_training(self):
         from deriv_platform.celery import app
