@@ -76,13 +76,6 @@ class MissionControlDatabaseHandler(logging.Handler):
                 # them in platform request logs, not the database event stream.
                 if message.lower().startswith("not found:"):
                     return
-                from core.middleware.wordpress_probe import WordPressProbeMiddleware
-                request = getattr(record, "request", None)
-                probe_path = getattr(request, "path", "") or ""
-                if not probe_path and "Not Found:" in message:
-                    probe_path = message.split("Not Found:", 1)[1].strip().split()[0]
-                if WordPressProbeMiddleware.is_sensitive_path(probe_path):
-                    return
             except Exception:
                 pass
         try:
