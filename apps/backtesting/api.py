@@ -7,7 +7,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework import viewsets, permissions, decorators, response, status
 from rest_framework.decorators import permission_classes
-from core.permissions import BrokerOnboardingRequired
+from apps.core.permissions import BrokerOnboardingRequired
 from rest_framework.exceptions import ValidationError
 from .models import Backtest, BacktestClusterJob, BacktestStatistics
 from .serializers import BacktestSerializer, BacktestStatisticsSerializer, BacktestTradeSerializer, canonical_timeframe
@@ -19,8 +19,8 @@ from apps.market_data.broker_native import BACKTEST_TIMEFRAMES
 from apps.market_data.research_data import ResearchDataService
 from apps.market_data.historical import persist_broker_chart_history, persist_broker_tick_history
 from apps.brokers.services import BrokerRegistry
-from core.account_context import get_active_account
-from core.billing_entitlements import check, effective_plan
+from apps.core.account_context import get_active_account
+from apps.core.billing_entitlements import check, effective_plan
 
 log = logging.getLogger(__name__)
 
