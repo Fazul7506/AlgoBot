@@ -163,7 +163,7 @@ for (const file of ['static/js/trading_terminal.js','static/js/market_scanner.js
   const content = fs.readFileSync(file,'utf8');
   assert(!content.includes("status==='authored'") && !content.includes("status === 'authored'"), file + ' has no generated artwork path');
 }
-for (const file of ['templates/core/markets.html','templates/core/predictions.html','templates/core/market_scanner.html','templates/core/trading.html']) {
+for (const file of ['apps/core/templates/core/markets.html','apps/core/templates/core/predictions.html','apps/core/templates/core/market_scanner.html','apps/core/templates/core/trading.html']) {
   const content = fs.readFileSync(file,'utf8');
   assert(content.indexOf('deriv_market_asset_manifest.js') < content.indexOf('market_asset_registry.js'), file + ' loads official source manifest before registry');
 }
@@ -172,10 +172,10 @@ for (const [file, needles] of [
   ['static/js/market_watch.js', ['AlgoBotMarketAssets', 'renderIcon']],
   ['static/js/market_scanner.js', ['AlgoBotMarketAssets', 'resolve']],
   ['static/js/trading_terminal.js', ['AlgoBotMarketAssets', 'marketArtwork']],
-  ['templates/core/markets.html', ['deriv_market_asset_manifest.js', 'market_asset_registry.js']],
-  ['templates/core/market_scanner.html', ['deriv_market_asset_manifest.js', 'market_asset_registry.js']],
-  ['templates/core/trading.html', ['deriv_market_asset_manifest.js', 'market_asset_registry.js']],
-  ['templates/core/predictions.html', ['deriv_market_asset_manifest.js', 'market_asset_registry.js']]
+  ['apps/core/templates/core/markets.html', ['deriv_market_asset_manifest.js', 'market_asset_registry.js']],
+  ['apps/core/templates/core/market_scanner.html', ['deriv_market_asset_manifest.js', 'market_asset_registry.js']],
+  ['apps/core/templates/core/trading.html', ['deriv_market_asset_manifest.js', 'market_asset_registry.js']],
+  ['apps/core/templates/core/predictions.html', ['deriv_market_asset_manifest.js', 'market_asset_registry.js']]
 ]) {
   const source = fs.readFileSync(file, 'utf8');
   for (const needle of needles) assert(source.includes(needle), file + ' must wire the official market asset registry (' + needle + ')');
@@ -211,9 +211,9 @@ assert(sharedPicker.includes('option.textContent = name'), 'shared market picker
 assert(sharedPicker.includes('AlgoBotMarketAssets?.renderIcon'), 'shared market pickers use the verified Deriv SVG resolver');
 assert(sharedPicker.includes('const marketIcon = item'), 'market name cells can use the same verified SVG resolver');
 assert(sharedPicker.includes('data-ai-symbol') && sharedPicker.includes('data-symbol'), 'shared market picker coverage includes Analysis, Terminal and AI Predictions');
-const baseTemplate = fs.readFileSync('templates/base.html','utf8');
+const baseTemplate = fs.readFileSync('apps/core/templates/base.html','utf8');
 assert(baseTemplate.includes('market_picker_enhancement.js'), 'the shared picker enhancement is installed across AlgoBot pages');
-const analysisTemplate = fs.readFileSync('templates/core/analysis.html','utf8');
+const analysisTemplate = fs.readFileSync('apps/core/templates/core/analysis.html','utf8');
 const analysisWorkspace = fs.readFileSync('static/js/analysis_workspace.js','utf8');
 assert(analysisTemplate.includes('id="symbol"') && !analysisTemplate.includes('analysisMarketIcon'), 'Analysis uses the canonical anchored instrument select without a second selected-icon renderer');
 assert(analysisWorkspace.includes("window.AlgoBotServices?.instruments?.list") && analysisWorkspace.includes("forceRefresh") && !analysisWorkspace.includes("/analysis/markets/"), 'Analysis uses the shared instrument service and Terminal catalogue rather than a duplicate catalogue');
