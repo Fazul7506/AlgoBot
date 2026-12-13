@@ -6,7 +6,7 @@ from django.views.decorators.http import require_http_methods
 from .constants import SUBSCRIPTION_PLANS, BILLING_CYCLES, ROLES
 from .models import Tenant, Organization, Workspace, Subscription, License, Team, TeamMember, UsageMetric
 from .services import TenantEngine, OrganizationService, WorkspaceService, LicenseService, InvitationService, QuotaService
-from core.models import Subscription as CoreSubscription
+from apps.core.models import Subscription as CoreSubscription
 
 def _tenant_for(user):
     tenant = Tenant.objects.filter(owner=user).prefetch_related(
