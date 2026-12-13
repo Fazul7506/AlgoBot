@@ -1,5 +1,81 @@
-{
-  "exit_code": 0,
-  "output": "/* Canonical monetary display. Use the currency supplied by the authoritative\n * broker snapshot. Unknown currency is rendered without a currency symbol;\n * never infer USD or convert values.\n */\n(() => {\n  'use strict';\n  if (window.__algoBotMoneyDisplay) return;\n  window.__algoBotMoneyDisplay = true;\n  const DEFAULT_CURRENCY = '';\n  const numberFor = value => {\n    if (value == null || value === '' || typeof value === 'boolean') return 0;\n    const number = Number(value);\n    return Number.isFinite(number) ? number : 0;\n  };\n  const symbolFor = currency => {\n    const code = String(currency || '').trim().toUpperCase();\n    if (!/^[A-Z]{3}$/.test(code)) return '';\n    try {\n      const parts = new Intl.NumberFormat(undefined, {style: 'currency', currency: code}).formatToParts(0);\n      return parts.find(part => part.type === 'currency')?.value || code;\n    } catch (_) {\n      return code + ' ';\n    }\n  };\n  const format = (value, currency = DEFAULT_CURRENCY) => {\n    const amount = numberFor(value);\n    const code = String(currency || '').trim().toUpperCase();\n    if (/^[A-Z]{3}$/.test(code)) {\n      try {\n        return new Intl.NumberFormat(undefined, {style: 'currency', currency: code, minimumFractionDigits: 2, maximumFractionDigits: 2}).format(amount);\n      } catch (_) {\n        return code + ' ' + amount.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});\n      }\n    }\n    return amount.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});\n  };\n  // Normalize bare numeric text in monetary UI containers after both initial\n  // render and asynchronous DOM updates. This is presentation-only; provider\n  // payloads and stored account currency metadata are never changed.\n  const bareMoney = /^\\s*-?(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d{1,2})?\\s*$/;\n  const decorate = node => {\n    if (!node || node.nodeType !== 3) return;\n    const parent = node.parentElement;\n    if (!parent || !parent.closest?.('.money-value')) return;\n    const raw = node.nodeValue || '';\n    if (bareMoney.test(raw)) node.nodeValue = format(raw);\n  };\n  const normalize = root => {\n    if (!root) return;\n    const targets = root.matches?.('.money-value') ? [root] : Array.from(root.querySelectorAll?.('.money-value') || []);\n    targets.forEach(element => {\n      element.childNodes.forEach(node => {\n        if (node.nodeType === 1) normalize(node);\n        else if (node.nodeType === Node.TEXT_NODE) decorate(node);\n      });\n    });\n    if (root.nodeType === 3) decorate(root);\n  };\n  const startNormalization = () => {\n    normalize(document);\n    if (typeof MutationObserver !== 'undefined' && document.documentElement) {\n      const observer = new MutationObserver(records => records.forEach(record => {\n        if (record.type === 'characterData') decorate(record.target);\n        record.addedNodes?.forEach(node => normalize(node));\n      }));\n      observer.observe(document.documentElement, {subtree: true, childList: true, characterData: true});\n    }\n  };\n  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startNormalization, {once: true});\n  else startNormalization();\n\n  window.AlgoBotMoney = Object.freeze({\n    currency: DEFAULT_CURRENCY,\n    symbol: '',\n    symbolFor,\n    format,\n    formatUSD: value => format(value, 'USD'),\n    numberFor,\n    isValid: value => value != null && value !== '' && typeof value !== 'boolean' && Number.isFinite(Number(value))\n  });\n})();\n",
-  "cpu_ns": 14780000
-}
+/* Canonical monetary display. Use the currency supplied by the authoritative
+ * broker snapshot. Unknown currency is rendered without a currency symbol;
+ * never infer USD or convert values.
+ */
+(() => {
+  'use strict';
+  if (window.__algoBotMoneyDisplay) return;
+  window.__algoBotMoneyDisplay = true;
+  const DEFAULT_CURRENCY = '';
+  const numberFor = value => {
+    if (value == null || value === '' || typeof value === 'boolean') return 0;
+    const number = Number(value);
+    return Number.isFinite(number) ? number : 0;
+  };
+  const symbolFor = currency => {
+    const code = String(currency || '').trim().toUpperCase();
+    if (!/^[A-Z]{3}$/.test(code)) return '';
+    try {
+      const parts = new Intl.NumberFormat(undefined, {style: 'currency', currency: code}).formatToParts(0);
+      return parts.find(part => part.type === 'currency')?.value || code;
+    } catch (_) {
+      return code + ' ';
+    }
+  };
+  const format = (value, currency = DEFAULT_CURRENCY) => {
+    const amount = numberFor(value);
+    const code = String(currency || '').trim().toUpperCase();
+    if (/^[A-Z]{3}$/.test(code)) {
+      try {
+        return new Intl.NumberFormat(undefined, {style: 'currency', currency: code, minimumFractionDigits: 2, maximumFractionDigits: 2}).format(amount);
+      } catch (_) {
+        return code + ' ' + amount.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+      }
+    }
+    return amount.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  };
+  // Normalize bare numeric text in monetary UI containers after both initial
+  // render and asynchronous DOM updates. This is presentation-only; provider
+  // payloads and stored account currency metadata are never changed.
+  const bareMoney = /^\s*-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?\s*$/;
+  const decorate = node => {
+    if (!node || node.nodeType !== 3) return;
+    const parent = node.parentElement;
+    if (!parent || !parent.closest?.('.money-value')) return;
+    const raw = node.nodeValue || '';
+    if (bareMoney.test(raw)) node.nodeValue = format(raw);
+  };
+  const normalize = root => {
+    if (!root) return;
+    const targets = root.matches?.('.money-value') ? [root] : Array.from(root.querySelectorAll?.('.money-value') || []);
+    targets.forEach(element => {
+      element.childNodes.forEach(node => {
+        if (node.nodeType === 1) normalize(node);
+        else if (node.nodeType === Node.TEXT_NODE) decorate(node);
+      });
+    });
+    if (root.nodeType === 3) decorate(root);
+  };
+  const startNormalization = () => {
+    normalize(document);
+    if (typeof MutationObserver !== 'undefined' && document.documentElement) {
+      const observer = new MutationObserver(records => records.forEach(record => {
+        if (record.type === 'characterData') decorate(record.target);
+        record.addedNodes?.forEach(node => normalize(node));
+      }));
+      observer.observe(document.documentElement, {subtree: true, childList: true, characterData: true});
+    }
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startNormalization, {once: true});
+  else startNormalization();
+
+  window.AlgoBotMoney = Object.freeze({
+    currency: DEFAULT_CURRENCY,
+    symbol: '',
+    symbolFor,
+    format,
+    formatUSD: value => format(value, 'USD'),
+    numberFor,
+    isValid: value => value != null && value !== '' && typeof value !== 'boolean' && Number.isFinite(Number(value))
+  });
+})();
