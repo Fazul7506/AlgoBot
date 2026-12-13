@@ -75,6 +75,7 @@
         currentLabel.type,
         current?.branding?.country_name || current?.branding?.country_code || current?.deriv_identity?.country_name || current?.deriv_identity?.country_code || '',
         currentLabel.currency,
+        current.is_connected === true ? 'Connected' : (current.connection_eligible === true ? 'Ready' : 'Connection needs attention'),
         formatBalance(currentLabel)
       ].filter(Boolean).join(' · ');
       if (identity) identity.innerHTML = accountIdentity(current);
@@ -92,7 +93,7 @@
         return '<button type="button" role="option" aria-selected="' + active + '" data-topbar-select-account="' + safe(account.id) + '"' + (active ? ' disabled' : '') + '>' +
           accountIdentity(account) +
           '<span class="topbar-account-option-copy"><strong>' + safe(label.broker + (label.id ? ' · ' + label.id : '')) +
-          '</strong><small>' + safe([label.type, account?.branding?.country_code || account?.deriv_identity?.country_code || '', label.currency, formatBalance(label)].filter(Boolean).join(' · ')) +
+          '</strong><small>' + safe([label.type, account?.branding?.country_code || account?.deriv_identity?.country_code || '', label.currency, account.connection_eligible === true ? 'Ready' : (account.is_connected === true ? 'Degraded' : 'Reconnect'), formatBalance(label)].filter(Boolean).join(' · ')) +
           '</small></span><span class="topbar-account-option-status">' + (active ? 'Selected' : 'Select') + '</span></button>';
       }).join('') : '<span class="topbar-menu-empty">No connected broker accounts are available. Connect Deriv to continue.</span>';
     }
