@@ -203,7 +203,12 @@ def ai_training_page(request):
         raw_cost_bps = request.POST.get("round_trip_cost_bps", "0")
         try:
             min_accuracy = float(raw_accuracy)
-        except (TypeError, ValueError):
+            # HTML range inputs submit whole percentages (for example, 52),
+            # while the training pipeline stores fractions (0.52). Accept
+            # either representation at this boundary and normalize once.
+            if min_accuracy > 1.0:
+                min_accuracy /= 100.0
+        except (TypeError, ValueError, OverflowError):
             min_accuracy = -1
         try:
             round_trip_cost_bps = float(raw_cost_bps)
@@ -214,7 +219,7 @@ def ai_training_page(request):
         elif timeframe not in timeframe_choices:
             messages.error(request, "Choose a supported training timeframe.")
         elif not 0.50 <= min_accuracy <= 0.60:
-            messages.error(request, "Diagnostic accuracy floor must be between 50% and 60%.")
+            messages.error(request, "Diagnostic accuracy floor must be between 50% and 60%. Choose a value from the slider.")
         elif not 0 < round_trip_cost_bps <= 500:
             messages.error(request, "Provide a positive round-trip cost estimate up to 500 basis points; zero-cost promotion is disabled.")
         else:
