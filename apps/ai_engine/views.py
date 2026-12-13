@@ -13,8 +13,8 @@ from apps.brokers.models import BrokerAccount
 from apps.brokers.services import async_broker_adapter
 from apps.market_data.models import Candle, MarketSnapshot, Tick
 from apps.market_data.services import MarketDataService
-from core.account_context import get_active_account
-from core.permissions import BrokerOnboardingRequired
+from apps.core.account_context import get_active_account
+from apps.core.permissions import BrokerOnboardingRequired
 from .models import AIModel, AIRecommendation, AnomalyEvent, FeatureVector, MarketRegime, ModelVersion, Prediction, PredictionOutcome, TrainingJob
 from .serializers import AIModelSerializer, AIRecommendationSerializer, AnomalyEventSerializer, FeatureVectorSerializer, MarketRegimeSerializer, ModelVersionSerializer, PredictionSerializer, TrainingJobSerializer
 from .services import AIEngine, ExplainabilityService, TrainingService
