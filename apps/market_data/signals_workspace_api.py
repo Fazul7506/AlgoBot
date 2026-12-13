@@ -15,7 +15,7 @@ from django.views.decorators.http import require_GET
 
 from apps.market_data.services import MarketDataService
 from apps.strategies.models import StrategySignal
-from core.account_context import get_active_account
+from apps.core.account_context import get_active_account
 
 log = logging.getLogger(__name__)
 HIGH_CONFIDENCE_THRESHOLD = Decimal("70")
