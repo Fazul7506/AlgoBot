@@ -13,7 +13,7 @@ from PIL import Image, UnidentifiedImageError
 from django.conf import settings
 from django.db import DatabaseError, transaction
 
-from core.models import UserProfile
+from apps.core.models import UserProfile
 
 logger = logging.getLogger(__name__)
 
