@@ -26,6 +26,8 @@ class FeatureDataset:
     X: np.ndarray
     y: np.ndarray
     next_returns: np.ndarray
+    label_end_indices: np.ndarray
+    sample_start_indices: np.ndarray
     metadata: dict[str, Any]
 
 
@@ -103,58 +105,105 @@ def current_strategy_signal_features(symbol: str, timeframe: str, before_epoch: 
     )
 
 
-def build_direction_dataset(symbol: str, timeframe: str = "M1", limit: int = 5000) -> FeatureDataset:
+def build_direction_dataset(
+    symbol: str, timeframe: str = "M1", limit: int = 5000,
+    *, vertical_horizon: int = 5, barrier_volatility_multiple: float = 1.5,
+) -> FeatureDataset:
+    """Build an as-of feature set with volatility-scaled triple-barrier labels.
+
+    Upper/lower barriers are based only on volatility observable at the event
+    start. If both barriers are touched inside the same candle the event is
+    discarded because OHLC data cannot establish which barrier was first.
+    Vertical-barrier events are labelled by their signed terminal return.
+    """
     pipeline = AIDataPipeline()
     candles = pipeline.dataset(symbol, timeframe=timeframe, limit=limit)
-    if len(candles) < 251:
-        raise ValueError(f"Insufficient candles for {symbol}/{timeframe}: {len(candles)}; need at least 251")
+    if len(candles) < max(251, vertical_horizon + 80):
+        raise ValueError(f"Insufficient candles for {symbol}/{timeframe}: {len(candles)}")
+    if vertical_horizon < 1 or barrier_volatility_multiple <= 0:
+        raise ValueError("Triple-barrier horizon and volatility multiple must be positive")
 
+    closes = np.asarray([float(row["close"]) for row in candles], dtype=np.float64)
+    highs = np.asarray([float(row["high"]) for row in candles], dtype=np.float64)
+    lows = np.asarray([float(row["low"]) for row in candles], dtype=np.float64)
+    log_returns = np.diff(np.log(np.maximum(closes, 1e-12)))
     rows: list[list[float]] = []
     labels: list[int] = []
-    next_returns: list[float] = []
+    event_returns: list[float] = []
+    label_end_indices: list[int] = []
+    sample_start_indices: list[int] = []
     feedback_rows = 0
+    ambiguous_events = 0
     from .external_signals import ExternalSignalTimeline
-    signal_timeline = ExternalSignalTimeline(symbol, int(candles[60]["epoch"]), int(candles[-2]["epoch"]))
-    for i in range(60, len(candles) - 1):
-        window = candles[i - 59 : i + 1]
+    signal_timeline = ExternalSignalTimeline(symbol, int(candles[60]["epoch"]), int(candles[-1]["epoch"]))
+
+    for i in range(60, len(candles) - vertical_horizon):
         try:
+            window = candles[i - 59 : i + 1]
             features = list(feature_vector(window))
             accuracy, mean_return, count = _historical_ai_feedback(symbol, timeframe, int(candles[i]["epoch"]))
             signal_bias, signal_confidence, signal_count = current_strategy_signal_features(symbol, timeframe, int(candles[i]["epoch"]))
             features.extend([accuracy, mean_return, float(count), signal_bias, signal_confidence, float(signal_count)])
             features.extend(signal_timeline.features(int(candles[i]["epoch"])).values())
-            current_close = float(candles[i]["close"])
-            next_close = float(candles[i + 1]["close"])
-            if current_close == 0:
+            entry = closes[i]
+            if not np.isfinite(entry) or entry <= 0:
+                continue
+            # The 20 returns end at the event start; no future observations enter volatility.
+            observed_volatility = float(np.std(log_returns[max(0, i - 20):i], ddof=1))
+            if not np.isfinite(observed_volatility) or observed_volatility <= 0:
+                continue
+            barrier = entry * barrier_volatility_multiple * observed_volatility
+            upper, lower = entry + barrier, entry - barrier
+            label, realized, event_end = None, None, i + vertical_horizon
+            for j in range(i + 1, i + vertical_horizon + 1):
+                hit_upper = highs[j] >= upper
+                hit_lower = lows[j] <= lower
+                if hit_upper and hit_lower:
+                    ambiguous_events += 1
+                    label = None
+                    break
+                if hit_upper:
+                    label, realized, event_end = 1, (upper - entry) / entry, j
+                    break
+                if hit_lower:
+                    label, realized, event_end = 0, (entry - lower) / entry, j
+                    break
+            if label is None and realized is None and not (highs[i + 1:i + vertical_horizon + 1].max() >= upper and lows[i + 1:i + vertical_horizon + 1].min() <= lower):
+                terminal_return = (closes[event_end] - entry) / entry
+                if terminal_return == 0:
+                    continue
+                label = int(terminal_return > 0)
+                realized = abs(terminal_return)
+            if label is None or realized is None:
                 continue
             rows.append(features)
-            next_return = (next_close - current_close) / current_close
-            # Learn observed next-candle direction directly; execution costs are not model labels.
-            labels.append(int(next_return > 0.0))
-            next_returns.append(next_return)
+            labels.append(int(label))
+            event_returns.append(float(realized))
+            label_end_indices.append(int(event_end))
+            sample_start_indices.append(int(i))
             feedback_rows += int(count > 0)
-        except (TypeError, ValueError, KeyError, FloatingPointError, OverflowError):
+        except (TypeError, ValueError, KeyError, FloatingPointError, OverflowError, IndexError):
             continue
 
-    if not rows:
-        raise ValueError(f"No valid feature rows for {symbol}/{timeframe}")
-
-    feedback_names = list(AI_FEEDBACK_FEATURE_NAMES) + list(STRATEGY_FEATURE_NAMES)
+    if len(rows) < 200:
+        raise ValueError(f"Insufficient unambiguous triple-barrier events for {symbol}/{timeframe}: {len(rows)}")
     return FeatureDataset(
         X=np.asarray(rows, dtype=np.float64),
         y=np.asarray(labels, dtype=np.int8),
-        next_returns=np.asarray(next_returns, dtype=np.float64),
+        next_returns=np.asarray(event_returns, dtype=np.float64),
+        label_end_indices=np.asarray(label_end_indices, dtype=np.int64),
+        sample_start_indices=np.asarray(sample_start_indices, dtype=np.int64),
         metadata={
             **pipeline.dataset_metadata(symbol, timeframe),
-            "rows": len(rows),
-            "feature_count": len(MODEL_FEATURE_NAMES),
+            "rows": len(rows), "feature_count": len(MODEL_FEATURE_NAMES),
             "feature_set": list(MODEL_FEATURE_NAMES),
-            "label": "next_candle_direction",
-            "return_target": "next_candle_close_return",
-            "label_rule": "next_candle_return_gt_zero",
-            "window": 60,
-            "leakage_safe": True,
-            "feedback_rows": feedback_rows,
+            "label": "triple_barrier_first_touch_direction",
+            "return_target": "realized_triple_barrier_event_return",
+            "label_rule": "volatility_scaled_upper_lower_barriers_with_vertical_timeout",
+            "vertical_horizon_candles": int(vertical_horizon),
+            "barrier_volatility_multiple": float(barrier_volatility_multiple),
+            "ambiguous_ohlc_events_discarded": int(ambiguous_events),
+            "leakage_safe": True, "feedback_rows": feedback_rows,
             "feedback_source": "PredictionOutcome",
             "external_signal_sources": ["timestamped_RSS_VADER", "provider_supplied_Level2_orderbook"],
             "external_signals_are_asof_joined": True,

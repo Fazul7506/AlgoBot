@@ -311,14 +311,14 @@ class HyperparameterOptimizationService:
 
 
 class TrainingService:
-    def train(self, model=None, mode="manual", symbol=None, timeframe="M1", min_accuracy=.52):
+    def train(self, model=None, mode="manual", symbol=None, timeframe="M1", min_accuracy=.52, round_trip_cost_bps=0.0):
         from .training import MarketModelTrainer, normalize_timeframe
 
         trainer = MarketModelTrainer()
         started = timezone.now()
         if symbol:
             try:
-                trainer.train_symbol(symbol, timeframe, min_accuracy)
+                trainer.train_symbol(symbol, timeframe, min_accuracy, round_trip_cost_bps)
                 job = TrainingJob.objects.filter(
                     metrics__symbol=symbol, started_at__gte=started,
                 ).order_by("-started_at").first()
@@ -334,7 +334,7 @@ class TrainingService:
                              "status": "failed", "error": str(exc)},
                 )
 
-        results = trainer.train_active_symbols(timeframe, min_accuracy)
+        results = trainer.train_active_symbols(timeframe, min_accuracy, round_trip_cost_bps)
         succeeded = {
             name: result for name, result in results.items()
             if isinstance(result, dict) and result.get("status") != "skipped" and "accuracy" in result
@@ -346,6 +346,7 @@ class TrainingService:
             duration=(finished - started).total_seconds(),
             metrics={
                 "mode": mode, "status": batch_status, "timeframe": normalize_timeframe(timeframe),
+                "round_trip_cost_bps": float(round_trip_cost_bps), "cost_assumption_source": "administrator_supplied_estimate",
                 "symbols_total": len(results), "trained": len(succeeded),
                 "skipped": len(results) - len(succeeded), "results": results,
                 "feature_set": list(FEATURE_NAMES),

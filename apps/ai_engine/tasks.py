@@ -281,7 +281,7 @@ def check_model_degradation():
 
 
 @app.task(bind=True, name="apps.ai_engine.tasks.run_manual_training")
-def run_manual_training(self, job_id, user_id, symbol=None, timeframe="M1", min_accuracy=0.52):
+def run_manual_training(self, job_id, user_id, symbol=None, timeframe="M1", min_accuracy=0.52, round_trip_cost_bps=0.0):
     """Run an administrator-requested training batch and persist real progress.
 
     This task is never scheduled. It is enqueued only by the admin training
@@ -312,7 +312,7 @@ def run_manual_training(self, job_id, user_id, symbol=None, timeframe="M1", min_
     try:
         for index, market_symbol in enumerate(symbols, start=1):
             try:
-                result = MarketModelTrainer().train_symbol(market_symbol, canonical_timeframe, min_accuracy)
+                result = MarketModelTrainer().train_symbol(market_symbol, canonical_timeframe, min_accuracy, round_trip_cost_bps)
                 results[market_symbol] = {"status": "trained", **result}
                 trained += 1
             except Exception as exc:

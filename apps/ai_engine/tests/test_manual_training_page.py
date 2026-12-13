@@ -21,6 +21,7 @@ class ManualAITrainingPageTests(TestCase):
         self.assertContains(response, "Administrator workspace")
         self.assertContains(response, "All active tradable instruments")
         self.assertContains(response, "Model accuracy")
+        self.assertContains(response, "round_trip_cost_bps")
 
     def test_training_page_rejects_staff_who_are_not_administrators(self):
         staff_user = get_user_model().objects.create_user(
@@ -59,11 +60,11 @@ class ManualAITrainingPageTests(TestCase):
             broker="deriv", is_active=True, is_tradable=True,
         )
         response = self.client.post(reverse("ai_training_page"), {
-            "symbol": "__ALL__", "timeframe": "M5", "min_accuracy": "0.55",
+            "symbol": "__ALL__", "timeframe": "M5", "min_accuracy": "0.55", "round_trip_cost_bps": "8.5",
         })
         self.assertRedirects(response, reverse("ai_training_page"))
         job = TrainingJob.objects.get(user=self.user)
-        train.assert_called_once_with(job.pk, self.user.pk, None, "M5", 0.55)
+        train.assert_called_once_with(job.pk, self.user.pk, None, "M5", 0.55, 8.5)
         self.assertEqual(job.status, "pending")
         self.assertEqual(job.metrics["symbols_total"], 2)
 
@@ -75,11 +76,11 @@ class ManualAITrainingPageTests(TestCase):
             broker="deriv", is_active=True, is_tradable=True,
         )
         response = self.client.post(reverse("ai_training_page"), {
-            "symbol": "R_10", "timeframe": "M5", "min_accuracy": "0.60",
+            "symbol": "R_10", "timeframe": "M5", "min_accuracy": "0.60", "round_trip_cost_bps": "8",
         })
         self.assertRedirects(response, reverse("ai_training_page"))
         job = TrainingJob.objects.get(user=self.user)
-        train.assert_called_once_with(job.pk, self.user.pk, "R_10", "M5", 0.60)
+        train.assert_called_once_with(job.pk, self.user.pk, "R_10", "M5", 0.60, 8.0)
         self.assertEqual(job.status, "pending")
 
     def test_celery_beat_does_not_schedule_model_training(self):
@@ -117,7 +118,7 @@ class ManualAITrainingPageTests(TestCase):
             user=self.user, status="pending", started_at=timezone.now(), metrics={"mode": "manual"},
         )
         result = run_manual_training.apply(
-            args=[job.pk, self.user.pk, None, "M1", 0.52], throw=True,
+            args=[job.pk, self.user.pk, None, "M1", 0.52, 8.0], throw=True,
         ).get()
         job.refresh_from_db()
         self.assertEqual(result["status"], "completed")
