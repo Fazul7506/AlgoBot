@@ -250,16 +250,48 @@ class RecommendationService:
         return AIRecommendation.objects.create(user=user,symbol=symbol,recommendation=rec,confidence=confidence,risk_level=risk,reason=f'{rec} based on ensemble consensus {decision}, {confidence:.1f}% confidence; strategy confirmation={strategy_direction}, data healthy={not data_unhealthy}, price-action confluence={confluence:.2f}, chop={chop:.2f}.',evidence=evidence)
 
 class ConsensusDecisionGate:
-    MIN_CONFIDENCE=65.
-    def validate(self,prediction,intended_direction=None):
-        payload=prediction.payload or {}; consensus=payload.get('consensus') or {}; decision=_decision(consensus.get('decision',prediction.prediction)); confidence=float(consensus.get('confidence',prediction.confidence) or 0); confidence=confidence*100.0 if 0.0 <= confidence <= 1.0 else confidence; models=int(consensus.get('models_used',0) or 0); pa=payload.get('price_action') or {}; confluence=_num(pa.get('confluence_score')); chop=_num(pa.get('chop_score'))
-        if decision not in {'BUY','SELL'}:return False,'Ensemble consensus is not actionable'
-        if confidence<self.MIN_CONFIDENCE:return False,f'Ensemble confidence {confidence:.2f}% below {self.MIN_CONFIDENCE:.2f}% gate'
-        if models<1:return False,'No trained ensemble models available'
-        if confluence<.50:return False,'Price-action confluence below 0.50 gate'
-        if chop>.80:return False,'Market is too choppy for the price-action gate'
-        if intended_direction and _decision(intended_direction)!=decision:return False,'Order direction conflicts with ensemble consensus'
-        return True,'Ensemble consensus approved'
+    """Fail-closed execution gate shared with the advisory recommendation rules."""
+    MIN_CONFIDENCE = 65.0
+    MIN_CONFLUENCE = 0.50
+    MAX_CHOP = 0.80
+
+    def validate(self, prediction, intended_direction=None):
+        payload = prediction.payload or {}
+        consensus = payload.get("consensus") or {}
+        decision = _decision(consensus.get("decision", prediction.prediction))
+        confidence = float(consensus.get("confidence", prediction.confidence) or 0)
+        confidence = confidence * 100.0 if 0.0 <= confidence <= 1.0 else confidence
+        models = int(consensus.get("models_used", payload.get("models_used", 0)) or 0)
+        price_action = payload.get("price_action") or {}
+        confluence = _num(price_action.get("confluence_score"))
+        chop = _num(price_action.get("chop_score"))
+        strategy_signal = payload.get("strategy_signal") or {}
+        strategy_bias = _num(strategy_signal.get("bias"))
+        strategy_count = int(strategy_signal.get("sample_count", 0) or 0)
+        strategy_direction = "BUY" if strategy_bias > 0 else "SELL" if strategy_bias < 0 else "AVOID"
+        data_quality = payload.get("data_quality") or {}
+
+        if decision not in {"BUY", "SELL"}:
+            return False, "Ensemble consensus is not actionable"
+        if confidence < self.MIN_CONFIDENCE:
+            return False, f"Ensemble confidence {confidence:.2f}% below {self.MIN_CONFIDENCE:.2f}% gate"
+        if models < 1:
+            return False, "No trained ensemble models available"
+        if data_quality.get("healthy") is not True:
+            return False, "Market data quality or freshness gate failed"
+        if confluence < self.MIN_CONFLUENCE:
+            return False, "Price-action confluence below 0.50 gate"
+        if chop > self.MAX_CHOP:
+            return False, "Market is too choppy for the price-action gate"
+        if strategy_count < 1 or strategy_direction not in {"BUY", "SELL"}:
+            return False, "No timestamped built-in strategy confirmation is available"
+        if strategy_direction != decision:
+            return False, "Built-in strategy direction conflicts with AI consensus"
+        if price_action.get("mtf_alignment") == 0 and abs(_num(price_action.get("trend_score"))) > 0.15:
+            return False, "Multi-timeframe alignment conflicts with the current trend"
+        if intended_direction and _decision(intended_direction) != decision:
+            return False, "Order direction conflicts with ensemble consensus"
+        return True, "Ensemble, strategy, market-data and price-action gates approved"
 
 class MarketRegimeService:
     def detect(self,symbol,features,user=None):
