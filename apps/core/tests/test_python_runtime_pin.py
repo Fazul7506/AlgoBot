@@ -3,7 +3,7 @@ from pathlib import Path
 from django.test import SimpleTestCase
 
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 PYTHON_WORKFLOWS = (
     ".github/workflows/phase20-production.yml",
     ".github/workflows/frontend-hardening.yml",
