@@ -328,8 +328,11 @@ class HyperparameterOptimizationService:
         report = {
             "status": "completed", "algorithm": candidate, "search": search,
             "symbol": symbol, "timeframe": timeframe,
-            "best_params": optimizer.best_params_, "best_score": round(score, 6),
-            "scoring": "f1", "validation": "time_series_split_5", "samples": int(len(dataset.X)),
+            "best_params": best_params, "best_score": round(score, 6),
+            "scoring": "net_expectancy_drawdown_calibration", "validation": "purged_walk_forward_5",
+            "round_trip_cost_bps": cost_bps, "aggregate_metrics": best_metrics,
+            "fold_metrics": best_validation.get("folds", []), "candidates_evaluated": len(evaluated),
+            "samples": int(len(dataset.X)),
             "completed_at": timezone.now().isoformat(),
             "model_updated": False,
         }
