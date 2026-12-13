@@ -170,13 +170,28 @@ def model_governance(request):
 @decorators.permission_classes([SuperuserOnlyPermission])
 @decorators.authentication_classes([JWTAuthentication, SessionAuthentication])
 def train(request):
+    from .training import normalize_accuracy_floor
+
+    try:
+        min_accuracy = normalize_accuracy_floor(request.data.get("min_accuracy", 0.52))
+        round_trip_cost_bps = float(request.data.get("round_trip_cost_bps", 0))
+    except (TypeError, ValueError, OverflowError):
+        return response.Response(
+            {"detail": "Provide an accuracy floor from 50% to 60% and a positive round-trip cost estimate.", "code": "INVALID_TRAINING_PARAMETERS"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if not 0 < round_trip_cost_bps <= 500:
+        return response.Response(
+            {"detail": "Round-trip cost estimate must be greater than zero and no more than 500 basis points.", "code": "INVALID_TRAINING_COST"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
     try:
         job = TrainingService().train(
             mode=request.data.get("mode", "manual"),
             symbol=request.data.get("symbol"),
             timeframe=request.data.get("timeframe", "M1"),
-            min_accuracy=float(request.data.get("min_accuracy", 0.52)),
-            round_trip_cost_bps=float(request.data.get("round_trip_cost_bps", 0)),
+            min_accuracy=min_accuracy,
+            round_trip_cost_bps=round_trip_cost_bps,
         )
         if job is not None:
             job.user = request.user
@@ -201,13 +216,9 @@ def ai_training_page(request):
         timeframe = str(request.POST.get("timeframe") or "M1").strip().upper()
         raw_accuracy = request.POST.get("min_accuracy", "0.52")
         raw_cost_bps = request.POST.get("round_trip_cost_bps", "0")
+        from .training import normalize_accuracy_floor
         try:
-            min_accuracy = float(raw_accuracy)
-            # HTML range inputs submit whole percentages (for example, 52),
-            # while the training pipeline stores fractions (0.52). Accept
-            # either representation at this boundary and normalize once.
-            if min_accuracy > 1.0:
-                min_accuracy /= 100.0
+            min_accuracy = normalize_accuracy_floor(raw_accuracy)
         except (TypeError, ValueError, OverflowError):
             min_accuracy = -1
         try:
