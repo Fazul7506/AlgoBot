@@ -77,10 +77,10 @@ jobs:
         run: python manage.py check
 
       - name: Validate frontend structure
-        run: python scripts/validate_frontend_structure.py
+        run: python apps/core/validation/validate_frontend_structure.py
 
       - name: Compile every Django template
-        run: python scripts/validate_templates.py
+        run: python apps/core/validation/validate_templates.py
 
       - name: Validate migration graph without generating files
         run: |
