@@ -11,24 +11,24 @@ from django.contrib.auth.decorators import login_required
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 from apps.brokers.models import Broker,BrokerAccount,BrokerIntegrationRequest
-from core.services.oauth_service import DerivOAuthService
-from core.account_context import get_active_account
+from apps.core.services.oauth_service import DerivOAuthService
+from apps.core.account_context import get_active_account
 logger=logging.getLogger(__name__)
 def home(request):
     if request.method=='HEAD': return HttpResponse(status=200)
-    from core.broker_onboarding import has_authorized_broker_connection
+    from apps.core.broker_onboarding import has_authorized_broker_connection
     broker_connected = bool(request.user.is_authenticated and has_authorized_broker_connection(request.user, request=request))
     if broker_connected: return redirect('/dashboard/')
     return render(request,'core/home.html',{'hero_title':'AlgoBot AI trading platform','hero_copy':'Institutional-grade AI trading infrastructure for market intelligence, strategies, risk controls and broker execution.','broker_connected':broker_connected})
 def login_page(request):
-    from core.browser_auth import login_page as view
+    from apps.core.browser_auth import login_page as view
     return view(request)
 def register_page(request):
-    from core.browser_auth import register_page as view
+    from apps.core.browser_auth import register_page as view
     return view(request)
 @login_required
 def dashboard_page(request):
-    from core.broker_onboarding import has_authorized_broker_connection, has_verified_account_email
+    from apps.core.broker_onboarding import has_authorized_broker_connection, has_verified_account_email
     if not has_verified_account_email(request.user):
         from django.contrib import messages
         messages.info(request, 'Verify your AlgoBot email before opening the dashboard.')
@@ -75,15 +75,15 @@ def settings_page(request):
 @login_required
 def profile_page(request):
     """Delegate legacy imports to the canonical persistent profile editor."""
-    from core.views_profile import profile_page as editable_profile_page
+    from apps.core.views_profile import profile_page as editable_profile_page
     return editable_profile_page(request)
 
 @login_required
 def profile_completion_page(request):
     """Collect the minimum identity details needed to finish workspace onboarding."""
     from django.contrib import messages
-    from core.broker_onboarding import has_authorized_broker_connection
-    from core.models import UserProfile
+    from apps.core.broker_onboarding import has_authorized_broker_connection
+    from apps.core.models import UserProfile
     import io
     from PIL import Image, UnidentifiedImageError
 
@@ -262,20 +262,20 @@ def profile_completion_page(request):
 def terms_page(request): return render(request,'core/terms.html')
 def privacy_page(request): return render(request,'core/privacy.html')
 def forgot_password_page(request):
-    from core.browser_auth import forgot_password_page as view
+    from apps.core.browser_auth import forgot_password_page as view
     return view(request)
 def reset_password_page(request,token=None):
-    from core.browser_auth import reset_password_page as view
+    from apps.core.browser_auth import reset_password_page as view
     return view(request, token=token)
 def verify_email_page(request):
-    from core.browser_auth import verify_email_page as view
+    from apps.core.browser_auth import verify_email_page as view
     return view(request)
 def account_identity_page(request):
-    from core.browser_auth import account_identity_page as view
+    from apps.core.browser_auth import account_identity_page as view
     return view(request)
 
 def unlink_google_identity(request):
-    from core.browser_auth import unlink_google_identity as view
+    from apps.core.browser_auth import unlink_google_identity as view
     return view(request)
 def cookie_policy_page(request): return render(request,'core/cookies.html')
 def licensing_page(request): return render(request,'core/licensing.html')
@@ -285,7 +285,7 @@ def public_status_page(request): return render(request,'core/system_status.html'
 @never_cache
 def deriv_login(request):
     from django.contrib import messages
-    from core.broker_onboarding import has_verified_account_email
+    from apps.core.broker_onboarding import has_verified_account_email
     if not request.user.is_authenticated:
         messages.info(request, 'Create or sign in to your AlgoBot account and verify your email before connecting Deriv.')
         return redirect('login_page')
