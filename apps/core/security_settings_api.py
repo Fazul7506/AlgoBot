@@ -8,7 +8,7 @@ from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 from apps.observability.models import AuditEvent
-from core.models import TrustedDevice
+from apps.core.models import TrustedDevice
 
 COOKIE_NAME = "algobot_trusted_device"
 COOKIE_MAX_AGE = 60 * 60 * 24 * 180
