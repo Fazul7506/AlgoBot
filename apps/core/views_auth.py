@@ -20,11 +20,11 @@ from django.conf import settings
 from datetime import timedelta
 import secrets
 
-from core.models import UserProfile, Subscription, BotSettings, PasswordResetToken
-from core.serializers import UserProfileSerializer, SubscriptionSerializer, BotSettingsSerializer
+from apps.core.models import UserProfile, Subscription, BotSettings, PasswordResetToken
+from apps.core.serializers import UserProfileSerializer, SubscriptionSerializer, BotSettingsSerializer
 
 logger = logging.getLogger(__name__)
-from core.auth_rate_limit import allow_auth_attempt
+from apps.core.auth_rate_limit import allow_auth_attempt
 
 
 class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
@@ -61,12 +61,12 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
         if not profile or not profile.email_verified:
             raise serializers.ValidationError("Please verify your email before signing in.")
         if profile.two_factor_enabled:
-            from core.services.two_factor_service import verify_user_code
+            from apps.core.services.two_factor_service import verify_user_code
             if not two_factor_code:
                 raise serializers.ValidationError({"code": "two_factor_required", "detail": "A valid authenticator or recovery code is required."})
             if not verify_user_code(profile, two_factor_code, consume_recovery=True):
                 raise serializers.ValidationError({"code": "two_factor_invalid", "detail": "The authenticator or recovery code is invalid."})
-        from core.broker_onboarding import has_authorized_broker_connection
+        from apps.core.broker_onboarding import has_authorized_broker_connection
         from django.urls import reverse
         broker_setup_required = not has_authorized_broker_connection(self.user, request=self.context.get("request"))
         data["broker_setup_required"] = broker_setup_required
@@ -111,7 +111,7 @@ class CustomTokenRefreshSerializer(TokenRefreshSerializer):
                 "detail": "This refresh token predates second-factor verification. Sign in again.",
             })
 
-        from core.broker_onboarding import has_verified_account_email
+        from apps.core.broker_onboarding import has_verified_account_email
         if not has_verified_account_email(user):
             raise serializers.ValidationError({
                 "code": "email_verification_required",
@@ -121,7 +121,7 @@ class CustomTokenRefreshSerializer(TokenRefreshSerializer):
         # Let SimpleJWT perform expiry, blacklist, rotation and token-family
         # validation after the account eligibility checks above.
         data = super().validate(attrs)
-        from core.broker_onboarding import has_authorized_broker_connection
+        from apps.core.broker_onboarding import has_authorized_broker_connection
         broker_setup_required = not has_authorized_broker_connection(user, request=self.context.get("request"))
         data["broker_setup_required"] = broker_setup_required
         from django.urls import reverse
@@ -147,7 +147,7 @@ class CustomTokenObtainPairView(TokenObtainPairView):
         ip_allowed = allow_auth_attempt(
             request, "jwt-token-login-ip", "", limit=30, window=900
         )
-        from core.auth_audit import record_auth_event
+        from apps.core.auth_audit import record_auth_event
         if not identity_allowed or not ip_allowed:
             record_auth_event(request, action="API login throttled", outcome="blocked", identifier=identifier, method="api")
             return Response(
@@ -228,7 +228,7 @@ def browser_api_token(request):
     client-side in memory. Subsequent API requests use Bearer authentication,
     so browser-session API mutations do not depend on Django CSRF cookies.
     """
-    from core.broker_onboarding import has_verified_account_email
+    from apps.core.broker_onboarding import has_verified_account_email
     profile = UserProfile.objects.filter(user=request.user).first()
     if profile and profile.two_factor_enabled and str(request.session.get("algobot_mfa_verified_user_id", "")) != str(request.user.pk):
         return Response({
@@ -247,7 +247,7 @@ def browser_api_token(request):
     refresh = RefreshToken.for_user(request.user)
     if profile and profile.two_factor_enabled:
         refresh["mfa_verified"] = True
-    from core.broker_onboarding import has_authorized_broker_connection
+    from apps.core.broker_onboarding import has_authorized_broker_connection
     from django.urls import reverse
     broker_setup_required = not has_authorized_broker_connection(request.user, request=request)
     return Response({
@@ -305,7 +305,7 @@ def register(request):
         logger.exception('user_registration_failed')
         return Response({'status': 'error', 'message': 'Registration could not be completed'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
-    from core.browser_auth import _send_verification
+    from apps.core.browser_auth import _send_verification
     email_sent = _send_verification(request, user, profile)
     logger.info('user_registered', extra={'user_id': user.pk})
     return Response({
@@ -357,7 +357,7 @@ def login_view(request):
             status=status.HTTP_403_FORBIDDEN,
         )
     if profile.two_factor_enabled:
-        from core.services.two_factor_service import verify_user_code
+        from apps.core.services.two_factor_service import verify_user_code
         two_factor_code = request.data.get("two_factor_code") or ""
         if not two_factor_code:
             return Response({
@@ -376,7 +376,7 @@ def login_view(request):
     refresh = RefreshToken.for_user(user)
     if profile.two_factor_enabled:
         refresh["mfa_verified"] = True
-    from core.broker_onboarding import has_authorized_broker_connection
+    from apps.core.broker_onboarding import has_authorized_broker_connection
     from django.urls import reverse
     broker_setup_required = not has_authorized_broker_connection(user, request=request)
     logger.info('user_login_succeeded', extra={'user_id': user.pk})
