@@ -1,8 +1,8 @@
 from django.urls import path
 
-from core.broker_events import BrokerEventConsumer
-from core.broker_resource_consumers import NotificationBrokerEventConsumer, PortfolioBrokerEventConsumer
-from core.market_events import MarketEventConsumer
+from apps.core.broker_events import BrokerEventConsumer
+from apps.core.broker_resource_consumers import NotificationBrokerEventConsumer, PortfolioBrokerEventConsumer
+from apps.core.market_events import MarketEventConsumer
 
 websocket_urlpatterns = [
     path("ws/market-data/", MarketEventConsumer.as_asgi()),
