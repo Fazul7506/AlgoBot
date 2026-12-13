@@ -5,14 +5,14 @@ from django.shortcuts import get_object_or_404
 from django.db.models import Prefetch
 from rest_framework import viewsets, permissions, decorators, response, status
 from rest_framework.exceptions import APIException, PermissionDenied
-from core.api_authentication import BrokerGateJWTAuthentication as JWTAuthentication
-from core.api_authentication import BrowserSessionAuthentication
+from apps.core.api_authentication import BrokerGateJWTAuthentication as JWTAuthentication
+from apps.core.api_authentication import BrowserSessionAuthentication
 from .models import Broker, BrokerAccount, BrokerConnection, Order, ExecutionReport, Position, TradeReconciliation
 from .serializers import *
 from .services import BrokerConnectionService, ExecutionEngine, SynchronizationService
 from .exceptions import BrokerAuthenticationError, BrokerConnectionError, BrokerRoutingError, BrokerOrderError
-from core.account_context import select_account, get_active_account, browser_session_matches_user, browser_session_identity_conflicts
-from core.permissions import BrokerOnboardingRequired
+from apps.core.account_context import select_account, get_active_account, browser_session_matches_user, browser_session_identity_conflicts
+from apps.core.permissions import BrokerOnboardingRequired
 logger=logging.getLogger(__name__)
 BROKER_ACCOUNT_SET_VERIFY_TIMEOUT_SECONDS=45.0
 BROKER_SYNC_TIMEOUT_SECONDS=15.0
