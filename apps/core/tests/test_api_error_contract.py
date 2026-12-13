@@ -4,7 +4,7 @@ from unittest.mock import patch
 from rest_framework.exceptions import NotAuthenticated, ValidationError
 from rest_framework.test import APIRequestFactory
 
-from core.exceptions import custom_exception_handler
+from apps.core.exceptions import custom_exception_handler
 
 
 class APIErrorContractTests(SimpleTestCase):
@@ -21,7 +21,7 @@ class APIErrorContractTests(SimpleTestCase):
         self.assertIn("supported timeframe", response.data["user_message"])
 
 
-    @patch("core.exceptions.logger.warning")
+    @patch("apps.core.exceptions.logger.warning")
     def test_anonymous_browser_token_bootstrap_keeps_401_without_warning_telemetry(self, warning):
         request = APIRequestFactory().get("/api/auth/browser-token/")
         response = custom_exception_handler(
