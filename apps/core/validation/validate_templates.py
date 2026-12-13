@@ -10,14 +10,14 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "deriv_platform.settings")
 
 import django
 from django.template import TemplateDoesNotExist, engines
+from django.template.utils import get_app_template_dirs
 from django.template.exceptions import TemplateSyntaxError
 
 
 def main() -> int:
     django.setup()
     engine = engines["django"]
-    loader = engine.engine.template_loaders
-    roots = [Path(root) for item in loader for root in getattr(item, "get_dirs", lambda: [])()]
+    roots = [Path(root) for root in get_app_template_dirs("templates")]
     files = sorted({path for root in roots if root.is_dir() for path in root.rglob("*.html")})
     if not files:
         print("No app-owned Django templates found.")
