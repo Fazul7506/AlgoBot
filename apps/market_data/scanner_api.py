@@ -7,7 +7,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
 
-from core.account_context import get_active_account
+from apps.core.account_context import get_active_account
 from apps.indicators.calculator import IndicatorCalculator
 from .historical import normalize_timeframe
 from .models import Candle
