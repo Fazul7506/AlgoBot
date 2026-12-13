@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -36,6 +37,19 @@ class CalibratedProbabilityModel:
 
     def predict(self, X):
         return (self.predict_proba(X)[:, 1] >= 0.5).astype(int)
+
+
+def normalize_accuracy_floor(value: Any) -> float:
+    """Normalize percentage or fractional accuracy input to a safe fraction."""
+    try:
+        normalized = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Diagnostic accuracy floor must be a number between 50% and 60%") from exc
+    if normalized > 1.0:
+        normalized /= 100.0
+    if not math.isfinite(normalized) or not 0.50 <= normalized <= 0.60:
+        raise ValueError("Diagnostic accuracy floor must be between 50% and 60%")
+    return normalized
 
 
 def normalize_timeframe(timeframe: str) -> str:
@@ -80,6 +94,7 @@ class MarketModelTrainer:
 
     def train_symbol(self, symbol: str, timeframe: str = "M1", min_accuracy: float = 0.52, round_trip_cost_bps: float = 0.0) -> dict[str, Any]:
         timeframe = normalize_timeframe(timeframe)
+        min_accuracy = normalize_accuracy_floor(min_accuracy)
         if not np.isfinite(round_trip_cost_bps) or round_trip_cost_bps <= 0:
             raise ValueError("A positive administrator-supplied round-trip cost estimate is required for promotion-grade training")
         dataset = build_direction_dataset(symbol, timeframe)
