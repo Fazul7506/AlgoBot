@@ -166,14 +166,14 @@ def build_direction_dataset(
                     label, realized, event_end = 1, (upper - entry) / entry, j
                     break
                 if hit_lower:
-                    label, realized, event_end = 0, (entry - lower) / entry, j
+                    label, realized, event_end = 0, (lower - entry) / entry, j
                     break
             if label is None and realized is None and not (highs[i + 1:i + vertical_horizon + 1].max() >= upper and lows[i + 1:i + vertical_horizon + 1].min() <= lower):
                 terminal_return = (closes[event_end] - entry) / entry
                 if terminal_return == 0:
                     continue
                 label = int(terminal_return > 0)
-                realized = abs(terminal_return)
+                realized = terminal_return
             if label is None or realized is None:
                 continue
             rows.append(features)
