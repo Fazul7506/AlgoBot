@@ -272,8 +272,8 @@ class BillingTerminalUiContractTests(SimpleTestCase):
 
     def test_active_broker_websocket_scopes_events_to_the_http_session_account(self):
         from pathlib import Path
-        consumer = Path("core/broker_events.py").read_text(encoding="utf-8")
-        portfolio = Path("core/broker_resource_consumers.py").read_text(encoding="utf-8")
+        consumer = Path("apps/core/broker_events.py").read_text(encoding="utf-8")
+        portfolio = Path("apps/core/broker_resource_consumers.py").read_text(encoding="utf-8")
         routing = Path("deriv_platform/routing.py").read_text(encoding="utf-8")
         positions = Path("static/js/positions.js").read_text(encoding="utf-8")
         self.assertIn("get_active_account_for_session", consumer)
