@@ -10,10 +10,10 @@ on:
       - "apps/brokers/tests/test_readiness_gate.py"
       - "apps/brokers/tests/test_sandbox_verification.py"
       - "apps/brokers/generated_drafts/**"
-      - "scripts/validate_broker_*.py"
+      - "apps/brokers/tooling/validate_broker_*.py"
       - ".github/workflows/broker-adapter-validation.yml"
       - ".github/workflows/broker-onboarding-pipeline.yml"
-      - "scripts/generate_broker_draft.py"
+      - "apps/brokers/tooling/generate_broker_draft.py"
       - "requirements/base.txt"
   workflow_dispatch:
     inputs:
@@ -55,7 +55,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements/base.txt
       - name: Compile broker integration sources
-        run: python -m compileall -q apps/brokers scripts/validate_broker_draft.py scripts/validate_broker_readiness.py
+        run: python -m compileall -q apps/brokers apps/brokers/tooling/validate_broker_draft.py apps/brokers/tooling/validate_broker_readiness.py
       - name: Run focused integration and readiness tests
         run: >-
           python manage.py test
@@ -74,7 +74,7 @@ jobs:
           esac
           test "${#CANDIDATE_SLUG}" -ge 2
           test "${#CANDIDATE_SLUG}" -le 48
-          python scripts/validate_broker_draft.py "apps/brokers/generated_drafts/$CANDIDATE_SLUG"
+          python apps/brokers/tooling/validate_broker_draft.py "apps/brokers/generated_drafts/$CANDIDATE_SLUG"
 
   isolated-contract-tests:
     name: Run candidate tests in restricted disposable container
