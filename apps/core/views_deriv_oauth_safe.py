@@ -6,12 +6,12 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login as auth_login
 from django.shortcuts import redirect
-from core.auth_redirects import first_safe_auth_destination
+from apps.core.auth_redirects import first_safe_auth_destination
 from apps.brokers.models import Broker, BrokerAccount, BrokerConnection
-from core.account_context import select_account
-from core.models import BotSettings, Subscription, UserProfile
-from core.services.oauth_service import DerivOAuthService
-from core.views_broker_oauth import _account_id, _persist_deriv_account, _verify_account, fetch_deriv_identity, sync_deriv_user_identity
+from apps.core.account_context import select_account
+from apps.core.models import BotSettings, Subscription, UserProfile
+from apps.core.services.oauth_service import DerivOAuthService
+from apps.core.views_broker_oauth import _account_id, _persist_deriv_account, _verify_account, fetch_deriv_identity, sync_deriv_user_identity
 
 logger = logging.getLogger("oauth")
 
@@ -46,7 +46,7 @@ def callback(request):
             "Sign in to your verified AlgoBot account before connecting Deriv. Broker authorization cannot create or sign in to an AlgoBot account.",
             "deriv_oauth_requires_local_account",
         )
-    from core.broker_onboarding import has_verified_account_email
+    from apps.core.broker_onboarding import has_verified_account_email
     if not has_verified_account_email(request.user):
         DerivOAuthService.clear_oauth_session(request)
         messages.info(request, "Verify your AlgoBot email before connecting Deriv.")
