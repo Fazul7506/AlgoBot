@@ -35,7 +35,7 @@ CSRF_FAILURE_VIEW = "django.views.csrf.csrf_failure"
 INSTALLED_APPS = [
     "daphne", "django.contrib.admin", "django.contrib.auth", "django.contrib.contenttypes",
     "django.contrib.sessions", "django.contrib.messages", "django.contrib.staticfiles",
-    "rest_framework", "rest_framework_simplejwt", "rest_framework_simplejwt.token_blacklist", "corsheaders", "django_filters", "core", "apps.ai_engine", "apps.analysis", "apps.automation", "apps.backtesting", "apps.brokers",
+    "rest_framework", "rest_framework_simplejwt", "rest_framework_simplejwt.token_blacklist", "corsheaders", "django_filters", "apps.core.apps.CoreConfig", "apps.ai_engine", "apps.analysis", "apps.automation", "apps.backtesting", "apps.brokers",
     "apps.copy_trading", "apps.deployment", "apps.developer", "apps.enterprise", "apps.execution",
     "apps.feature_store", "apps.health", "apps.indicators", "apps.market_data", "apps.monitoring", "apps.notifications", "apps.observability",
     "apps.optimization", "apps.portfolio", "apps.risk",
@@ -45,25 +45,25 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware", "whitenoise.middleware.WhiteNoiseMiddleware",
-    "corsheaders.middleware.CorsMiddleware", "django.middleware.common.CommonMiddleware", "apps.health.middleware.SensitivePathGuardMiddleware", "core.middleware.cloudflare_challenge.CloudflareChallengeQueryMiddleware",
-    "django.contrib.sessions.middleware.SessionMiddleware", "core.middleware.csrf.APIAwareCsrfViewMiddleware",
-    "django.contrib.auth.middleware.AuthenticationMiddleware", "core.middleware.mission_control.MissionControlRequestLoggingMiddleware", "core.middleware.two_factor_enforcement.TwoFactorEnforcementMiddleware", "core.middleware.broker_onboarding.BrokerOnboardingMiddleware", "apps.developer.middleware.DeveloperAPIMiddleware",
+    "corsheaders.middleware.CorsMiddleware", "django.middleware.common.CommonMiddleware", "apps.health.middleware.SensitivePathGuardMiddleware", "apps.core.middleware.cloudflare_challenge.CloudflareChallengeQueryMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware", "apps.core.middleware.csrf.APIAwareCsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware", "apps.core.middleware.mission_control.MissionControlRequestLoggingMiddleware", "apps.core.middleware.two_factor_enforcement.TwoFactorEnforcementMiddleware", "apps.core.middleware.broker_onboarding.BrokerOnboardingMiddleware", "apps.developer.middleware.DeveloperAPIMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware", "django.middleware.clickjacking.XFrameOptionsMiddleware",
-    "core.middleware.activity_middleware.ActivityMiddleware", "core.middleware.plan_entitlement_middleware.PlanEntitlementMiddleware",
+    "apps.core.middleware.activity_middleware.ActivityMiddleware", "apps.core.middleware.plan_entitlement_middleware.PlanEntitlementMiddleware",
 ]
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "core.api_authentication.BrokerGateJWTAuthentication",
-        "core.api_authentication.BrowserSessionAuthentication",
+        "apps.core.api_authentication.BrokerGateJWTAuthentication",
+        "apps.core.api_authentication.BrowserSessionAuthentication",
     ],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 50,
     "DEFAULT_FILTER_BACKENDS": ["django_filters.rest_framework.DjangoFilterBackend", "rest_framework.filters.SearchFilter", "rest_framework.filters.OrderingFilter"],
-    "DEFAULT_THROTTLE_CLASSES": ["core.throttling.ResilientAnonRateThrottle", "core.throttling.ResilientUserRateThrottle"],
+    "DEFAULT_THROTTLE_CLASSES": ["apps.core.throttling.ResilientAnonRateThrottle", "apps.core.throttling.ResilientUserRateThrottle"],
     "DEFAULT_THROTTLE_RATES": {"anon": "100/hour", "user": "1000/hour"},
-    "EXCEPTION_HANDLER": "core.exceptions.custom_exception_handler",
+    "EXCEPTION_HANDLER": "apps.core.exceptions.custom_exception_handler",
 }
 
 SIMPLE_JWT = {
@@ -85,7 +85,7 @@ TEMPLATES = [{
     "OPTIONS": {"context_processors": [
         "django.template.context_processors.debug", "django.template.context_processors.request",
         "django.contrib.auth.context_processors.auth", "django.contrib.messages.context_processors.messages",
-        "core.context_processors.algobot_romantic_splash",
+        "apps.core.context_processors.algobot_romantic_splash",
     ]},
 }]
 
