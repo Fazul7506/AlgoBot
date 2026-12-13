@@ -42,8 +42,8 @@ class SensitivePathGuardMiddleware:
         "www.sql", "backup.zip", "site.zip", "backup.7z", "backup.tar.gz",
     }
     _SCRIPT_SUFFIX = re.compile(
-        r"\\.(?:php[0-9]*(?:\\.[0-9]+)?|phtml|phar|asp|aspx|jsp|cgi)"
-        r"(?:\\.(?:bak|orig|old|swp|save|backup|tmp)|~)?$", re.I
+        r"\.(?:php[0-9]*(?:\.[0-9]+)?|phtml|phar|asp|aspx|jsp|cgi)"
+        r"(?:\.(?:bak|orig|old|swp|save|backup|tmp)|~)?$", re.I
     )
     _ENV_NAME = re.compile(r"env(?:[._-][a-z0-9_-]+)?$", re.I)
     _ALLOWED_HIDDEN_SEGMENTS = {".well-known"}
@@ -53,7 +53,7 @@ class SensitivePathGuardMiddleware:
 
     @classmethod
     def is_sensitive_path(cls, path):
-        normalized = (path or "/").split("?", 1)[0].replace("\\\\", "/").lower()
+        normalized = (path or "/").split("?", 1)[0].replace("\\", "/").lower()
         for _ in range(3):
             decoded = unquote(normalized)
             if decoded == normalized:
