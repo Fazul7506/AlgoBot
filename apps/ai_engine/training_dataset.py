@@ -1,5 +1,224 @@
-{
-  "exit_code": 0,
-  "output": "from __future__ import annotations\n\nfrom dataclasses import dataclass\nfrom datetime import datetime, timezone as dt_timezone\nfrom typing import Any\n\nimport numpy as np\nfrom django.db.models import Q\n\nfrom .data_pipeline import AIDataPipeline\nfrom .models import PredictionOutcome\nfrom .candlestick_features import FEATURE_NAMES, feature_vector\n\nAI_FEEDBACK_FEATURE_NAMES = (\"ai_feedback_accuracy\", \"ai_feedback_mean_return\", \"ai_feedback_sample_count\")\nSTRATEGY_FEATURE_NAMES = (\"strategy_signal_bias\", \"strategy_signal_confidence\", \"strategy_signal_count\")\nEXTERNAL_SIGNAL_FEATURE_NAMES = (\n    \"sentiment_compound\", \"sentiment_positive\", \"sentiment_negative\",\n    \"sentiment_age_minutes\", \"sentiment_available\", \"orderbook_imbalance\",\n    \"orderbook_total_depth\", \"orderbook_spread_bps\", \"orderbook_available\",\n)\nMODEL_FEATURE_NAMES = tuple(FEATURE_NAMES) + AI_FEEDBACK_FEATURE_NAMES + STRATEGY_FEATURE_NAMES + EXTERNAL_SIGNAL_FEATURE_NAMES\n\n\n@dataclass(frozen=True)\nclass FeatureDataset:\n    X: np.ndarray\n    y: np.ndarray\n    next_returns: np.ndarray\n    label_end_indices: np.ndarray\n    sample_start_indices: np.ndarray\n    metadata: dict[str, Any]\n\n\ndef _timeframe_storage_aliases(timeframe: str) -> tuple[str, ...]:\n    \"\"\"Match canonical candle intervals and legacy AI/API interval labels.\"\"\"\n    value = str(timeframe or \"M1\").strip()\n    aliases = {\n        \"1s\": (\"1s\", \"S1\"), \"5s\": (\"5s\", \"S5\"), \"15s\": (\"15s\", \"S15\"),\n        \"30s\": (\"30s\", \"S30\"), \"1m\": (\"1m\", \"M1\"), \"2m\": (\"2m\", \"M2\"),\n        \"5m\": (\"5m\", \"M5\"), \"10m\": (\"10m\", \"M10\"), \"15m\": (\"15m\", \"M15\"),\n        \"30m\": (\"30m\", \"M30\"), \"1h\": (\"1h\", \"H1\"), \"4h\": (\"4h\", \"H4\"),\n        \"1d\": (\"1d\", \"D1\"),\n    }\n    canonical = value.lower()\n    if canonical in aliases:\n        return aliases[canonical]\n    legacy = value.upper()\n    reverse = {alias: values for values in aliases.values() for alias in values}\n    return reverse.get(legacy, (value,))\n\n\ndef _historical_ai_feedback(symbol: str, timeframe: str, before_epoch: int) -> tuple[float, float, int]:\n    before = datetime.fromtimestamp(int(before_epoch), tz=dt_timezone.utc)\n    outcomes = PredictionOutcome.objects.filter(\n        prediction__symbol=symbol,\n        prediction__timeframe__in=_timeframe_storage_aliases(timeframe),\n        resolved_at__isnull=False,\n        resolved_at__lte=before,\n    ).filter(Q(correct=True) | Q(correct=False)).order_by(\"-resolved_at\")[:100]\n    rows = list(outcomes.values_list(\"correct\", \"actual_return\"))\n    if not rows:\n        return 0.0, 0.0, 0\n    accuracy = sum(bool(correct) for correct, _ in rows) / len(rows)\n    mean_return = sum(float(ret or 0.0) for _, ret in rows) / len(rows)\n    return float(accuracy), float(mean_return), len(rows)\n\n\ndef current_ai_feedback(symbol: str, timeframe: str, before_epoch: int | None = None) -> tuple[float, float, int]:\n    \"\"\"Return only feedback that was resolved before the current market observation.\"\"\"\n    cutoff = datetime.now(tz=dt_timezone.utc) if before_epoch is None else datetime.fromtimestamp(int(before_epoch), tz=dt_timezone.utc)\n    outcomes = PredictionOutcome.objects.filter(\n        prediction__symbol=symbol,\n        prediction__timeframe__in=_timeframe_storage_aliases(timeframe),\n        resolved_at__isnull=False,\n        resolved_at__lte=cutoff,\n    ).filter(Q(correct=True) | Q(correct=False)).order_by(\"-resolved_at\")[:100]\n    rows = list(outcomes.values_list(\"correct\", \"actual_return\"))\n    if not rows:\n        return 0.0, 0.0, 0\n    accuracy = sum(bool(correct) for correct, _ in rows) / len(rows)\n    mean_return = sum(float(ret or 0.0) for _, ret in rows) / len(rows)\n    return float(accuracy), float(mean_return), len(rows)\n\n\ndef current_strategy_signal_features(symbol: str, timeframe: str, before_epoch: int | None = None) -> tuple[float, float, int]:\n    \"\"\"Aggregate recent persisted strategy signals without leaking future timestamps.\"\"\"\n    from apps.strategies.models import StrategySignal\n\n    cutoff = datetime.now(tz=dt_timezone.utc) if before_epoch is None else datetime.fromtimestamp(int(before_epoch), tz=dt_timezone.utc)\n    signals = StrategySignal.objects.filter(\n        symbol=symbol,\n        timestamp__lte=cutoff,\n        configuration__timeframe__in=_timeframe_storage_aliases(timeframe),\n    ).order_by(\"-timestamp\")[:100]\n    rows = list(signals.values_list(\"signal\", \"confidence\"))\n    if not rows:\n        return 0.0, 0.0, 0\n    def bias(signal):\n        value = str(signal or \"\").upper()\n        return 1.0 if value in {\"BUY\", \"LONG\", \"UP\", \"CALL\"} else -1.0 if value in {\"SELL\", \"SHORT\", \"DOWN\", \"PUT\"} else 0.0\n    return (\n        float(sum(bias(signal) for signal, _ in rows) / len(rows)),\n        float(sum(float(confidence or 0.0) for _, confidence in rows) / len(rows) / 100.0),\n        len(rows),\n    )\n\n\ndef build_direction_dataset(\n    symbol: str, timeframe: str = \"M1\", limit: int = 5000,\n    *, vertical_horizon: int = 5, barrier_volatility_multiple: float = 1.5,\n) -> FeatureDataset:\n    \"\"\"Build an as-of feature set with volatility-scaled triple-barrier labels.\n\n    Upper/lower barriers are based only on volatility observable at the event\n    start. If both barriers are touched inside the same candle the event is\n    discarded because OHLC data cannot establish which barrier was first.\n    Vertical-barrier events are labelled by their signed terminal return.\n    \"\"\"\n    pipeline = AIDataPipeline()\n    candles = pipeline.dataset(symbol, timeframe=timeframe, limit=limit)\n    if len(candles) < max(251, vertical_horizon + 80):\n        raise ValueError(f\"Insufficient candles for {symbol}/{timeframe}: {len(candles)}\")\n    if vertical_horizon < 1 or barrier_volatility_multiple <= 0:\n        raise ValueError(\"Triple-barrier horizon and volatility multiple must be positive\")\n\n    from apps.market_data.constants import TIMEFRAMES\n    canonical_timeframe = pipeline.research_data.timeframe(timeframe)\n    expected_interval = int(TIMEFRAMES.get(canonical_timeframe, 0))\n    epochs = np.asarray([int(row[\"epoch\"]) for row in candles], dtype=np.int64)\n    intervals = np.diff(epochs)\n    closes = np.asarray([float(row[\"close\"]) for row in candles], dtype=np.float64)\n    highs = np.asarray([float(row[\"high\"]) for row in candles], dtype=np.float64)\n    lows = np.asarray([float(row[\"low\"]) for row in candles], dtype=np.float64)\n    log_returns = np.diff(np.log(np.maximum(closes, 1e-12)))\n    rows: list[list[float]] = []\n    labels: list[int] = []\n    event_returns: list[float] = []\n    label_end_indices: list[int] = []\n    sample_start_indices: list[int] = []\n    feedback_rows = 0\n    ambiguous_events = 0\n    gap_events_discarded = 0\n    from .external_signals import ExternalSignalTimeline\n    signal_timeline = ExternalSignalTimeline(symbol, int(candles[60][\"epoch\"]), int(candles[-1][\"epoch\"]))\n\n    for i in range(60, len(candles) - vertical_horizon):\n        try:\n            # Do not train across missing candle intervals. Never fill or\n            # synthesize absent bars; discard only the affected event window.\n            if expected_interval and np.any(intervals[i - 59 : i + vertical_horizon] > expected_interval * 1.5):\n                gap_events_discarded += 1\n                continue\n            window = candles[i - 59 : i + 1]\n            features = list(feature_vector(window))\n            accuracy, mean_return, count = _historical_ai_feedback(symbol, timeframe, int(candles[i][\"epoch\"]))\n            signal_bias, signal_confidence, signal_count = current_strategy_signal_features(symbol, timeframe, int(candles[i][\"epoch\"]))\n            features.extend([accuracy, mean_return, float(count), signal_bias, signal_confidence, float(signal_count)])\n            features.extend(signal_timeline.features(int(candles[i][\"epoch\"])).values())\n            entry = closes[i]\n            if not np.isfinite(entry) or entry <= 0:\n                continue\n            # The 20 returns end at the event start; no future observations enter volatility.\n            observed_volatility = float(np.std(log_returns[max(0, i - 20):i], ddof=1))\n            if not np.isfinite(observed_volatility) or observed_volatility <= 0:\n                continue\n            barrier = entry * barrier_volatility_multiple * observed_volatility\n            upper, lower = entry + barrier, entry - barrier\n            label, realized, event_end = None, None, i + vertical_horizon\n            for j in range(i + 1, i + vertical_horizon + 1):\n                hit_upper = highs[j] >= upper\n                hit_lower = lows[j] <= lower\n                if hit_upper and hit_lower:\n                    ambiguous_events += 1\n                    label = None\n                    break\n                if hit_upper:\n                    label, realized, event_end = 1, (upper - entry) / entry, j\n                    break\n                if hit_lower:\n                    label, realized, event_end = 0, (lower - entry) / entry, j\n                    break\n            if label is None and realized is None and not (highs[i + 1:i + vertical_horizon + 1].max() >= upper and lows[i + 1:i + vertical_horizon + 1].min() <= lower):\n                terminal_return = (closes[event_end] - entry) / entry\n                if terminal_return == 0:\n                    continue\n                label = int(terminal_return > 0)\n                realized = terminal_return\n            if label is None or realized is None:\n                continue\n            rows.append(features)\n            labels.append(int(label))\n            event_returns.append(float(realized))\n            label_end_indices.append(int(event_end))\n            sample_start_indices.append(int(i))\n            feedback_rows += int(count > 0)\n        except (TypeError, ValueError, KeyError, FloatingPointError, OverflowError, IndexError):\n            continue\n\n    if len(rows) < 200:\n        raise ValueError(f\"Insufficient unambiguous triple-barrier events for {symbol}/{timeframe}: {len(rows)}\")\n    return FeatureDataset(\n        X=np.asarray(rows, dtype=np.float64),\n        y=np.asarray(labels, dtype=np.int8),\n        next_returns=np.asarray(event_returns, dtype=np.float64),\n        label_end_indices=np.asarray(label_end_indices, dtype=np.int64),\n        sample_start_indices=np.asarray(sample_start_indices, dtype=np.int64),\n        metadata={\n            **pipeline.dataset_metadata(symbol, timeframe),\n            **getattr(pipeline, \"last_dataset_quality\", {}),\n            \"gap_events_discarded\": int(gap_events_discarded),\n            \"rows\": len(rows), \"feature_count\": len(MODEL_FEATURE_NAMES),\n            \"feature_set\": list(MODEL_FEATURE_NAMES),\n            \"label\": \"triple_barrier_first_touch_direction\",\n            \"return_target\": \"realized_triple_barrier_event_return\",\n            \"label_rule\": \"volatility_scaled_upper_lower_barriers_with_vertical_timeout\",\n            \"vertical_horizon_candles\": int(vertical_horizon),\n            \"barrier_volatility_multiple\": float(barrier_volatility_multiple),\n            \"ambiguous_ohlc_events_discarded\": int(ambiguous_events),\n            \"leakage_safe\": True, \"feedback_rows\": feedback_rows,\n            \"feedback_source\": \"PredictionOutcome\",\n            \"external_signal_sources\": [\"timestamped_RSS_VADER\", \"provider_supplied_Level2_orderbook\"],\n            \"external_signals_are_asof_joined\": True,\n        },\n    )\n",
-  "cpu_ns": 14883000
-}
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone as dt_timezone
+from typing import Any
+
+import numpy as np
+from django.db.models import Q
+
+from .data_pipeline import AIDataPipeline
+from .models import PredictionOutcome
+from .candlestick_features import FEATURE_NAMES, feature_vector
+
+AI_FEEDBACK_FEATURE_NAMES = ("ai_feedback_accuracy", "ai_feedback_mean_return", "ai_feedback_sample_count")
+STRATEGY_FEATURE_NAMES = ("strategy_signal_bias", "strategy_signal_confidence", "strategy_signal_count")
+EXTERNAL_SIGNAL_FEATURE_NAMES = (
+    "sentiment_compound", "sentiment_positive", "sentiment_negative",
+    "sentiment_age_minutes", "sentiment_available", "orderbook_imbalance",
+    "orderbook_total_depth", "orderbook_spread_bps", "orderbook_available",
+)
+MODEL_FEATURE_NAMES = tuple(FEATURE_NAMES) + AI_FEEDBACK_FEATURE_NAMES + STRATEGY_FEATURE_NAMES + EXTERNAL_SIGNAL_FEATURE_NAMES
+
+
+@dataclass(frozen=True)
+class FeatureDataset:
+    X: np.ndarray
+    y: np.ndarray
+    next_returns: np.ndarray
+    label_end_indices: np.ndarray
+    sample_start_indices: np.ndarray
+    metadata: dict[str, Any]
+
+
+def _timeframe_storage_aliases(timeframe: str) -> tuple[str, ...]:
+    """Match canonical candle intervals and legacy AI/API interval labels."""
+    value = str(timeframe or "M1").strip()
+    aliases = {
+        "1s": ("1s", "S1"), "5s": ("5s", "S5"), "15s": ("15s", "S15"),
+        "30s": ("30s", "S30"), "1m": ("1m", "M1"), "2m": ("2m", "M2"),
+        "5m": ("5m", "M5"), "10m": ("10m", "M10"), "15m": ("15m", "M15"),
+        "30m": ("30m", "M30"), "1h": ("1h", "H1"), "4h": ("4h", "H4"),
+        "1d": ("1d", "D1"),
+    }
+    canonical = value.lower()
+    if canonical in aliases:
+        return aliases[canonical]
+    legacy = value.upper()
+    reverse = {alias: values for values in aliases.values() for alias in values}
+    return reverse.get(legacy, (value,))
+
+
+def _historical_ai_feedback(symbol: str, timeframe: str, before_epoch: int) -> tuple[float, float, int]:
+    before = datetime.fromtimestamp(int(before_epoch), tz=dt_timezone.utc)
+    outcomes = PredictionOutcome.objects.filter(
+        prediction__symbol=symbol,
+        prediction__timeframe__in=_timeframe_storage_aliases(timeframe),
+        resolved_at__isnull=False,
+        resolved_at__lte=before,
+    ).filter(Q(correct=True) | Q(correct=False)).order_by("-resolved_at")[:100]
+    rows = list(outcomes.values_list("correct", "actual_return"))
+    if not rows:
+        return 0.0, 0.0, 0
+    accuracy = sum(bool(correct) for correct, _ in rows) / len(rows)
+    mean_return = sum(float(ret or 0.0) for _, ret in rows) / len(rows)
+    return float(accuracy), float(mean_return), len(rows)
+
+
+def current_ai_feedback(symbol: str, timeframe: str, before_epoch: int | None = None) -> tuple[float, float, int]:
+    """Return only feedback that was resolved before the current market observation."""
+    cutoff = datetime.now(tz=dt_timezone.utc) if before_epoch is None else datetime.fromtimestamp(int(before_epoch), tz=dt_timezone.utc)
+    outcomes = PredictionOutcome.objects.filter(
+        prediction__symbol=symbol,
+        prediction__timeframe__in=_timeframe_storage_aliases(timeframe),
+        resolved_at__isnull=False,
+        resolved_at__lte=cutoff,
+    ).filter(Q(correct=True) | Q(correct=False)).order_by("-resolved_at")[:100]
+    rows = list(outcomes.values_list("correct", "actual_return"))
+    if not rows:
+        return 0.0, 0.0, 0
+    accuracy = sum(bool(correct) for correct, _ in rows) / len(rows)
+    mean_return = sum(float(ret or 0.0) for _, ret in rows) / len(rows)
+    return float(accuracy), float(mean_return), len(rows)
+
+
+def current_strategy_signal_features(symbol: str, timeframe: str, before_epoch: int | None = None) -> tuple[float, float, int]:
+    """Aggregate recent persisted strategy signals without leaking future timestamps."""
+    from apps.strategies.models import StrategySignal
+
+    cutoff = datetime.now(tz=dt_timezone.utc) if before_epoch is None else datetime.fromtimestamp(int(before_epoch), tz=dt_timezone.utc)
+    signals = StrategySignal.objects.filter(
+        symbol=symbol,
+        timestamp__lte=cutoff,
+        configuration__timeframe__in=_timeframe_storage_aliases(timeframe),
+    ).order_by("-timestamp")[:100]
+    rows = list(signals.values_list("signal", "confidence"))
+    if not rows:
+        return 0.0, 0.0, 0
+    def bias(signal):
+        value = str(signal or "").upper()
+        return 1.0 if value in {"BUY", "LONG", "UP", "CALL"} else -1.0 if value in {"SELL", "SHORT", "DOWN", "PUT"} else 0.0
+    return (
+        float(sum(bias(signal) for signal, _ in rows) / len(rows)),
+        float(sum(float(confidence or 0.0) for _, confidence in rows) / len(rows) / 100.0),
+        len(rows),
+    )
+
+
+def build_direction_dataset(
+    symbol: str, timeframe: str = "M1", limit: int = 5000,
+    *, vertical_horizon: int = 5, barrier_volatility_multiple: float = 1.5,
+) -> FeatureDataset:
+    """Build an as-of feature set with volatility-scaled triple-barrier labels.
+
+    Upper/lower barriers are based only on volatility observable at the event
+    start. If both barriers are touched inside the same candle the event is
+    discarded because OHLC data cannot establish which barrier was first.
+    Vertical-barrier events are labelled by their signed terminal return.
+    """
+    pipeline = AIDataPipeline()
+    candles = pipeline.dataset(symbol, timeframe=timeframe, limit=limit)
+    if len(candles) < max(251, vertical_horizon + 80):
+        raise ValueError(f"Insufficient candles for {symbol}/{timeframe}: {len(candles)}")
+    if vertical_horizon < 1 or barrier_volatility_multiple <= 0:
+        raise ValueError("Triple-barrier horizon and volatility multiple must be positive")
+
+    from apps.market_data.constants import TIMEFRAMES
+    canonical_timeframe = pipeline.research_data.timeframe(timeframe)
+    expected_interval = int(TIMEFRAMES.get(canonical_timeframe, 0))
+    epochs = np.asarray([int(row["epoch"]) for row in candles], dtype=np.int64)
+    intervals = np.diff(epochs)
+    closes = np.asarray([float(row["close"]) for row in candles], dtype=np.float64)
+    highs = np.asarray([float(row["high"]) for row in candles], dtype=np.float64)
+    lows = np.asarray([float(row["low"]) for row in candles], dtype=np.float64)
+    log_returns = np.diff(np.log(np.maximum(closes, 1e-12)))
+    rows: list[list[float]] = []
+    labels: list[int] = []
+    event_returns: list[float] = []
+    label_end_indices: list[int] = []
+    sample_start_indices: list[int] = []
+    feedback_rows = 0
+    ambiguous_events = 0
+    gap_events_discarded = 0
+    from .external_signals import ExternalSignalTimeline
+    signal_timeline = ExternalSignalTimeline(symbol, int(candles[60]["epoch"]), int(candles[-1]["epoch"]))
+
+    for i in range(60, len(candles) - vertical_horizon):
+        try:
+            # Do not train across missing candle intervals. Never fill or
+            # synthesize absent bars; discard only the affected event window.
+            if expected_interval and np.any(intervals[i - 59 : i + vertical_horizon] > expected_interval * 1.5):
+                gap_events_discarded += 1
+                continue
+            window = candles[i - 59 : i + 1]
+            features = list(feature_vector(window))
+            accuracy, mean_return, count = _historical_ai_feedback(symbol, timeframe, int(candles[i]["epoch"]))
+            signal_bias, signal_confidence, signal_count = current_strategy_signal_features(symbol, timeframe, int(candles[i]["epoch"]))
+            features.extend([accuracy, mean_return, float(count), signal_bias, signal_confidence, float(signal_count)])
+            features.extend(signal_timeline.features(int(candles[i]["epoch"])).values())
+            entry = closes[i]
+            if not np.isfinite(entry) or entry <= 0:
+                continue
+            # The 20 returns end at the event start; no future observations enter volatility.
+            observed_volatility = float(np.std(log_returns[max(0, i - 20):i], ddof=1))
+            if not np.isfinite(observed_volatility) or observed_volatility <= 0:
+                continue
+            barrier = entry * barrier_volatility_multiple * observed_volatility
+            upper, lower = entry + barrier, entry - barrier
+            label, realized, event_end = None, None, i + vertical_horizon
+            for j in range(i + 1, i + vertical_horizon + 1):
+                hit_upper = highs[j] >= upper
+                hit_lower = lows[j] <= lower
+                if hit_upper and hit_lower:
+                    ambiguous_events += 1
+                    label = None
+                    break
+                if hit_upper:
+                    label, realized, event_end = 1, (upper - entry) / entry, j
+                    break
+                if hit_lower:
+                    label, realized, event_end = 0, (lower - entry) / entry, j
+                    break
+            if label is None and realized is None and not (highs[i + 1:i + vertical_horizon + 1].max() >= upper and lows[i + 1:i + vertical_horizon + 1].min() <= lower):
+                terminal_return = (closes[event_end] - entry) / entry
+                if terminal_return == 0:
+                    continue
+                label = int(terminal_return > 0)
+                realized = terminal_return
+            if label is None or realized is None:
+                continue
+            rows.append(features)
+            labels.append(int(label))
+            event_returns.append(float(realized))
+            label_end_indices.append(int(event_end))
+            sample_start_indices.append(int(i))
+            feedback_rows += int(count > 0)
+        except (TypeError, ValueError, KeyError, FloatingPointError, OverflowError, IndexError):
+            continue
+
+    if len(rows) < 200:
+        raise ValueError(f"Insufficient unambiguous triple-barrier events for {symbol}/{timeframe}: {len(rows)}")
+    return FeatureDataset(
+        X=np.asarray(rows, dtype=np.float64),
+        y=np.asarray(labels, dtype=np.int8),
+        next_returns=np.asarray(event_returns, dtype=np.float64),
+        label_end_indices=np.asarray(label_end_indices, dtype=np.int64),
+        sample_start_indices=np.asarray(sample_start_indices, dtype=np.int64),
+        metadata={
+            **pipeline.dataset_metadata(symbol, timeframe),
+            **getattr(pipeline, "last_dataset_quality", {}),
+            "gap_events_discarded": int(gap_events_discarded),
+            "rows": len(rows), "feature_count": len(MODEL_FEATURE_NAMES),
+            "feature_set": list(MODEL_FEATURE_NAMES),
+            "label": "triple_barrier_first_touch_direction",
+            "return_target": "realized_triple_barrier_event_return",
+            "label_rule": "volatility_scaled_upper_lower_barriers_with_vertical_timeout",
+            "vertical_horizon_candles": int(vertical_horizon),
+            "barrier_volatility_multiple": float(barrier_volatility_multiple),
+            "ambiguous_ohlc_events_discarded": int(ambiguous_events),
+            "leakage_safe": True, "feedback_rows": feedback_rows,
+            "feedback_source": "PredictionOutcome",
+            "external_signal_sources": ["timestamped_RSS_VADER", "provider_supplied_Level2_orderbook"],
+            "external_signals_are_asof_joined": True,
+        },
+    )
