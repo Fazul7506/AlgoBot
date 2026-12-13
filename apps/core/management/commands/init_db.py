@@ -1,7 +1,7 @@
 """Management command to initialize database and create required data."""
 from django.core.management.base import BaseCommand
 from django.contrib.auth.models import User
-from core.models import UserProfile, Subscription, BotSettings
+from apps.core.models import UserProfile, Subscription, BotSettings
 
 
 class Command(BaseCommand):
