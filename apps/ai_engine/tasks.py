@@ -15,18 +15,7 @@ from .services import (
     HyperparameterOptimizationService,
     PredictionService,
 )
-from .training import MarketModelTrainer
 from .training_dataset import _timeframe_storage_aliases
-
-
-@app.task
-def train_model(model_id=None, timeframe="M1", min_accuracy=0.52):
-    """Train and publish validated models from persisted market candles."""
-    if model_id:
-        from .models import AIModel
-        model = AIModel.objects.get(pk=model_id)
-        return MarketModelTrainer().train_symbol(model.name.split("-")[0], timeframe, min_accuracy)
-    return MarketModelTrainer().train_active_symbols(timeframe=timeframe, min_accuracy=min_accuracy)
 
 
 @app.task
@@ -53,40 +42,6 @@ def check_ai_data_health(timeframe="M1"):
                 },
             )
     return results
-
-
-@app.task
-def scheduled_ai_training(timeframe="M1", min_accuracy=0.52):
-    """Train active symbols under a shared lock so schedules cannot overlap."""
-    from django.core.cache import cache
-
-    canonical = str(timeframe or "M1").strip().lower()
-    lock_key = f"ai:scheduled-training:{canonical}"
-    if not cache.add(lock_key, "running", timeout=4 * 60 * 60):
-        return {"status": "already_running", "timeframe": canonical}
-
-    try:
-        outcome_summary = resolve_prediction_outcomes(timeframe=timeframe, horizon_candles=1)
-        summary = AIDataPipeline().training_summary(timeframe=timeframe, lookback_hours=168)
-        # A missing-history symbol must not block other eligible symbols.
-        # Each per-symbol trainer applies its own walk-forward profitability gate.
-        result = MarketModelTrainer().train_active_symbols(timeframe=timeframe, min_accuracy=min_accuracy)
-        trained = sum(1 for value in result.values() if value.get("status") != "skipped")
-        skipped = len(result) - trained
-        return {
-            "status": "trained" if trained else "no_models_trained",
-            "summary": summary,
-            "outcomes": outcome_summary,
-            "symbols_requested": len(result),
-            "models_trained": trained,
-            "symbols_skipped": skipped,
-            "reason": None if trained else (
-                "no_active_tradable_symbols" if not result else "insufficient_history_or_validation_failed"
-            ),
-            "result": result,
-        }
-    finally:
-        cache.delete(lock_key)
 
 
 @app.task
@@ -292,15 +247,13 @@ def process_closed_candle(symbol, timeframe="1m", epoch=None):
 
 @app.task
 def check_model_degradation():
-    """Measure persisted prediction outcomes and schedule guarded retraining on degradation."""
+    """Report degraded models; retraining is always an explicit user action."""
     import logging
     from collections import defaultdict
-    from django.core.cache import cache
 
     logger = logging.getLogger(__name__)
     outcomes = PredictionOutcome.objects.filter(
-        resolved_at__isnull=False,
-        correct__isnull=False,
+        resolved_at__isnull=False, correct__isnull=False,
     ).select_related("prediction").order_by("-resolved_at")[:1000]
     grouped = defaultdict(list)
     for outcome in outcomes:
@@ -309,12 +262,7 @@ def check_model_degradation():
         model_version = payload.get("model_version")
         if model_id is None or not model_version:
             continue
-        key = (
-            outcome.prediction.symbol,
-            outcome.prediction.timeframe,
-            str(model_id),
-            str(model_version),
-        )
+        key = (outcome.prediction.symbol, outcome.prediction.timeframe, str(model_id), str(model_version))
         grouped[key].append(bool(outcome.correct))
 
     degraded = []
@@ -325,32 +273,72 @@ def check_model_degradation():
         if accuracy >= 0.48:
             continue
         degraded.append({
-            "symbol": symbol,
-            "timeframe": timeframe,
-            "model_id": model_id,
-            "model_version": model_version,
-            "sample_size": len(values),
-            "accuracy": accuracy,
+            "symbol": symbol, "timeframe": timeframe, "model_id": model_id,
+            "model_version": model_version, "sample_size": len(values), "accuracy": accuracy,
         })
-        logger.warning(
-            "ai.model_degradation_detected",
-            extra=degraded[-1],
-        )
-        # One shared six-hour gate per timeframe prevents a degradation event
-        # from enqueuing a retraining storm. Promotion still requires the full
-        # walk-forward profitability and champion comparison gates.
-        gate = f"ai:model-degradation-retrain:{timeframe}"
-        if cache.add(gate, "queued", timeout=6 * 60 * 60):
-            try:
-                scheduled_ai_training.apply_async(
-                    kwargs={"timeframe": timeframe, "min_accuracy": 0.52},
-                    queue="celery",
-                )
-            except Exception:
-                cache.delete(gate)
-                logger.exception(
-                    "ai.model_degradation_retraining_dispatch_failed",
-                    extra={"timeframe": timeframe},
-                )
-    return {"status": "checked", "models_with_degradation": len(degraded), "degraded": degraded}
+        logger.warning("ai.model_degradation_detected", extra=degraded[-1])
+    return {"status": "checked", "models_with_degradation": len(degraded), "degraded": degraded, "automatic_retraining": False}
 
+
+@app.task(bind=True, name="apps.ai_engine.tasks.run_manual_training")
+def run_manual_training(self, job_id, user_id, symbol=None, timeframe="M1", min_accuracy=0.52):
+    """Run an administrator-requested training batch and persist real progress.
+
+    This task is never scheduled. It is enqueued only by the admin training
+    page after an explicit POST, and it uses canonical active/tradable symbols.
+    """
+    import logging
+    from django.db import close_old_connections
+    from django.utils import timezone
+    from .models import TrainingJob
+    from .training import MarketModelTrainer, normalize_timeframe
+    from apps.market_data.services import MarketDataService
+
+    logger = logging.getLogger(__name__)
+    close_old_connections()
+    job = TrainingJob.objects.get(pk=job_id, user_id=user_id)
+    started = timezone.now()
+    canonical_timeframe = normalize_timeframe(timeframe)
+    if symbol:
+        symbols = [symbol]
+    else:
+        symbols = list(MarketDataService.symbols.catalogue(active=True, tradable=True).order_by("symbol").values_list("symbol", flat=True))
+    results = {}
+    trained = skipped = 0
+    job.status = "running"
+    job.started_at = started
+    job.metrics = {**(job.metrics or {}), "symbols_total": len(symbols), "completed_symbols": 0, "progress_percent": 0, "current_symbol": symbols[0] if symbols else None}
+    job.save(update_fields=["status", "started_at", "metrics"])
+    try:
+        for index, market_symbol in enumerate(symbols, start=1):
+            try:
+                result = MarketModelTrainer().train_symbol(market_symbol, canonical_timeframe, min_accuracy)
+                results[market_symbol] = {"status": "trained", **result}
+                trained += 1
+            except Exception as exc:
+                logger.warning("Manual AI model training skipped for instrument", extra={"symbol": market_symbol, "timeframe": canonical_timeframe, "job_id": job.pk, "error": str(exc)})
+                results[market_symbol] = {"status": "skipped", "error": str(exc)}
+                skipped += 1
+            job.metrics = {
+                **(job.metrics or {}), "results": results, "trained": trained, "skipped": skipped,
+                "completed_symbols": index, "symbols_total": len(symbols),
+                "progress_percent": round(index * 100 / len(symbols)) if symbols else 100,
+                "current_symbol": symbols[index] if index < len(symbols) else None,
+            }
+            job.save(update_fields=["metrics"])
+        job.status = "completed" if trained else "failed"
+        job.completed_at = timezone.now()
+        job.duration = max(0.0, (job.completed_at - started).total_seconds())
+        job.metrics = {**(job.metrics or {}), "status": job.status, "message": "Training batch completed." if trained else "No instrument passed the available-data and validation gates."}
+        job.save(update_fields=["status", "completed_at", "duration", "metrics"])
+        return {"job_id": job.pk, "status": job.status, "trained": trained, "skipped": skipped, "symbols_total": len(symbols)}
+    except Exception as exc:
+        job.status = "failed"
+        job.completed_at = timezone.now()
+        job.duration = max(0.0, (job.completed_at - started).total_seconds())
+        job.metrics = {**(job.metrics or {}), "error": str(exc), "progress_percent": int((job.metrics or {}).get("progress_percent", 0))}
+        job.save(update_fields=["status", "completed_at", "duration", "metrics"])
+        logger.exception("Manual AI model training batch failed", extra={"job_id": job.pk, "user_id": user_id})
+        raise
+    finally:
+        close_old_connections()

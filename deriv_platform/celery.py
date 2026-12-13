@@ -1,5 +1,6 @@
 import os
 
+
 from celery import Celery
 from celery.signals import task_postrun, task_prerun
 from django.db import close_old_connections
@@ -26,7 +27,7 @@ def _close_task_connections(*args, **kwargs):
     close_old_connections()
 
 
-app.conf.beat_schedule = {} if os.environ.get("CLOUDFLARE_SCHEDULER_ACTIVE", "").lower() == "true" else {
+app.conf.beat_schedule = {
     "backtest-queue-recovery-every-minute": {
         "task": "apps.backtesting.tasks.reconcile_backtest_queue",
         "schedule": 60.0,
@@ -53,10 +54,6 @@ app.conf.beat_schedule = {} if os.environ.get("CLOUDFLARE_SCHEDULER_ACTIVE", "")
         "task": "apps.ai_engine.tasks.check_ai_data_health",
         "schedule": crontab(minute="*/15"),
         "kwargs": {"timeframe": "M1"},
-    },
-    "ai-model-degradation-every-15-minutes": {
-        "task": "apps.ai_engine.tasks.check_model_degradation",
-        "schedule": crontab(minute="*/15"),
     },
     "ai-resolve-predictions-every-5-minutes": {
         "task": "apps.ai_engine.tasks.resolve_prediction_outcomes",
