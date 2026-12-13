@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 
 from django.test import SimpleTestCase
@@ -18,3 +19,29 @@ class RenderStartupContractTests(SimpleTestCase):
         self.assertIn("daphne --bind 0.0.0.0 --port $PORT deriv_platform.asgi:application", procfile)
         self.assertIn("daphne", requirements)
         self.assertTrue(asgi_entrypoint.is_file())
+
+
+    def test_head_root_probe_is_answered_without_entering_django_request_stack(self):
+        from deriv_platform.asgi import RenderLivenessASGIMiddleware
+
+        async def run():
+            sent = []
+
+            async def downstream(scope, receive, send):
+                raise AssertionError("HEAD / must not enter the Django middleware stack")
+
+            async def send(message):
+                sent.append(message)
+
+            middleware = RenderLivenessASGIMiddleware(downstream)
+            await middleware(
+                {"type": "http", "path": "/", "method": "HEAD", "scheme": "https"},
+                lambda: None,
+                send,
+            )
+            return sent
+
+        sent = asyncio.run(run())
+        self.assertEqual(sent[0]["status"], 200)
+        self.assertIn((b"content-length", b"0"), sent[0]["headers"])
+        self.assertEqual(sent[1]["body"], b"")
