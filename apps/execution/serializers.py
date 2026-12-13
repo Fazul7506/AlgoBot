@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from .models import Order, ExecutionLog, ExecutionQueue, ReconciliationEvent, BrokerTradeHistory
 from apps.brokers.models import Position
-from core.account_context import get_active_account
+from apps.core.account_context import get_active_account
 
 
 class OrderSerializer(serializers.ModelSerializer):
