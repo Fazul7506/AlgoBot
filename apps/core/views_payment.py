@@ -3,7 +3,7 @@ from django.http import JsonResponse, HttpResponse
 from django.shortcuts import redirect
 from django.views.decorators.http import require_http_methods
 
-from core.services.payment_reconciler import PaymentReconciler
+from apps.core.services.payment_reconciler import PaymentReconciler
 
 
 @csrf_exempt
@@ -47,7 +47,7 @@ def pesapal_callback(request):
 @csrf_exempt
 @require_http_methods(["POST"])
 def paypal_webhook(request):
-    from core.services.payment_service import PaymentService
+    from apps.core.services.payment_service import PaymentService
     import json
     try:
         event = json.loads(request.body.decode("utf-8"))
@@ -64,7 +64,7 @@ def paypal_webhook(request):
 
 @require_http_methods(["GET"])
 def paypal_return(request):
-    from core.services.payment_service import PaymentService
+    from apps.core.services.payment_service import PaymentService
     order_id = str(request.GET.get("token") or request.GET.get("order_id") or "").strip()
     result = PaymentService().capture_paypal_order(order_id)
     invoice = result.get("invoice") if isinstance(result, dict) else None
