@@ -2,8 +2,8 @@
 DEPRECATED: This module is no longer used.
 
 OAuth functionality has been consolidated into:
-- core.services.oauth_service.DerivOAuthService
-- core.views_oauth
+- apps.core.services.oauth_service.DerivOAuthService
+- apps.core.views_oauth
 
 See: core/services/oauth_service.py
 See: core/views_oauth.py
