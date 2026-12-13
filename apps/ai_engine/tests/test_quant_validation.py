@@ -39,3 +39,24 @@ class QuantValidationTests(SimpleTestCase):
         self.assertTrue(all(size < 200 for size in _ProbabilityClassifier.fit_sizes))
         self.assertEqual(result["aggregate"]["round_trip_cost_bps"], 2.0)
         self.assertIn("expected_calibration_error", result["aggregate"])
+
+    def test_lower_barrier_short_return_is_positive_for_short_prediction(self):
+        result = _trading_metrics(
+            np.array([0]), np.array([0]), np.array([-0.01]), cost_bps=5,
+        )
+        self.assertAlmostEqual(result["gross_expectancy"], 0.01)
+        self.assertAlmostEqual(result["expectancy"], 0.0095)
+
+    def test_calibration_split_purges_training_labels_crossing_calibration_start(self):
+        from apps.ai_engine.validation import purged_calibration_split
+
+        starts = np.arange(300, dtype=np.int64) * 10
+        ends = starts + 5
+        training, calibration = purged_calibration_split(
+            np.arange(300), starts, ends, fraction=0.20,
+            min_calibration=25, min_training=75,
+        )
+        self.assertLess(int(ends[training].max()), int(starts[calibration].min()))
+        self.assertGreaterEqual(len(calibration), 25)
+        for left, right in zip(calibration[:-1], calibration[1:]):
+            self.assertGreaterEqual(int(starts[right]), int(ends[left]))
