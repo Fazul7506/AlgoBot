@@ -382,6 +382,81 @@ class AnomalyDetectionService:
             details={**features, "anomaly_check": result},
         )
 
+
+class ExecutionQualityReviewService:
+    """Summarize broker-confirmed fills without mixing account currencies."""
+
+    CONFIRMED_STATUSES = {"executed", "filled"}
+
+    @staticmethod
+    def summarize_reports(reports):
+        groups = {}
+        total = 0
+        unpriced = 0
+        unconfirmed = 0
+        for report in reports:
+            order = report.order
+            account = getattr(order, "account", None)
+            currency = str(getattr(account, "currency", "") or "").strip().upper() or "UNKNOWN"
+            symbol = str(getattr(order, "symbol", "") or "UNKNOWN").upper()
+            key = (symbol, currency)
+            group = groups.setdefault(key, {
+                "symbol": symbol, "currency": currency, "fill_count": 0,
+                "priced_fill_count": 0, "unconfirmed_count": 0,
+                "adverse_slippage_bps_total": 0.0, "max_adverse_slippage_bps": 0.0,
+                "fees_total": 0.0,
+            })
+            total += 1
+            group["fill_count"] += 1
+            status = str(getattr(report, "status", "") or "").lower()
+            if status not in ExecutionQualityReviewService.CONFIRMED_STATUSES:
+                group["unconfirmed_count"] += 1
+                unconfirmed += 1
+            requested = _num(getattr(report, "requested_price", None), float("nan"))
+            executed = _num(getattr(report, "execution_price", None), float("nan"))
+            direction = str(getattr(order, "direction", "") or "").lower()
+            if (
+                not math.isfinite(requested) or not math.isfinite(executed)
+                or requested <= 0 or executed <= 0
+                or direction not in {"buy", "long", "sell", "short"}
+            ):
+                unpriced += 1
+            else:
+                signed_bps = ((executed - requested) / requested) * 10000.0
+                if direction in {"sell", "short"}:
+                    signed_bps *= -1.0
+                adverse_bps = max(0.0, signed_bps)
+                group["priced_fill_count"] += 1
+                group["adverse_slippage_bps_total"] += adverse_bps
+                group["max_adverse_slippage_bps"] = max(group["max_adverse_slippage_bps"], adverse_bps)
+            group["fees_total"] += max(0.0, _num(getattr(report, "fees", 0.0)))
+        results = []
+        for group in groups.values():
+            priced = group.pop("priced_fill_count")
+            total_slippage = group.pop("adverse_slippage_bps_total")
+            group["average_adverse_slippage_bps"] = round(total_slippage / priced, 4) if priced else None
+            group["max_adverse_slippage_bps"] = round(group["max_adverse_slippage_bps"], 4) if priced else None
+            group["fees_total"] = round(group["fees_total"], 8)
+            results.append(group)
+        results.sort(key=lambda item: (item["symbol"], item["currency"]))
+        return {
+            "total_reports": total,
+            "unconfirmed_reports": unconfirmed,
+            "unpriced_reports": unpriced,
+            "groups": results,
+            "source": "broker.ExecutionReport",
+            "currency_policy": "Fees are grouped by the broker account currency; unknown currencies are never inferred.",
+        }
+
+    def summarize(self, user, limit=200):
+        from apps.brokers.models import ExecutionReport
+        reports = list(
+            ExecutionReport.objects.filter(order__user=user)
+            .select_related("order", "order__account")
+            .order_by("-created_at")[:max(1, min(int(limit), 500))]
+        )
+        return self.summarize_reports(reports)
+
 class HyperparameterOptimizationService:
     """Run a real time-series search against a model's persisted data context."""
 
