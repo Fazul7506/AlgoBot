@@ -60,3 +60,34 @@ class QuantValidationTests(SimpleTestCase):
         self.assertGreaterEqual(len(calibration), 25)
         for left, right in zip(calibration[:-1], calibration[1:]):
             self.assertGreaterEqual(int(starts[right]), int(ends[left]))
+
+class MarketDataQualityTests(SimpleTestCase):
+    def test_rejects_invalid_ohlc_and_non_monotonic_timestamps(self):
+        from apps.ai_engine.services import MarketDataQualityService
+        rows = [
+            {"open": 10, "high": 9, "low": 8, "close": 9, "epoch": 1000},
+            {"open": 10, "high": 12, "low": 8, "close": 11, "epoch": 999},
+        ] * 30
+        result = MarketDataQualityService().inspect(rows, "M1", now_epoch=1000)
+        self.assertFalse(result["healthy"])
+        self.assertIn("invalid_ohlc_relationship", result["issues"])
+        self.assertIn("non_monotonic_candle_timestamps", result["issues"])
+
+    def test_rejects_stale_candle_feed(self):
+        from apps.ai_engine.services import MarketDataQualityService
+        rows = [
+            {"open": 10, "high": 12, "low": 9, "close": 11, "epoch": 1000 + i * 60}
+            for i in range(60)
+        ]
+        result = MarketDataQualityService().inspect(rows, "M1", now_epoch=1000 + 59 * 60 + 1000)
+        self.assertFalse(result["healthy"])
+        self.assertIn("stale_candle_feed", result["issues"])
+
+    def test_accepts_valid_fresh_candle_window(self):
+        from apps.ai_engine.services import MarketDataQualityService
+        rows = [
+            {"open": 10, "high": 12, "low": 9, "close": 11, "epoch": 1000 + i * 60}
+            for i in range(60)
+        ]
+        result = MarketDataQualityService().inspect(rows, "M1", now_epoch=1000 + 59 * 60 + 30)
+        self.assertTrue(result["healthy"], result["issues"])
