@@ -1,5 +1,5 @@
 from rest_framework.authentication import BaseAuthentication
-from core.api_authentication import BrokerGateJWTAuthentication as JWTAuthentication
+from apps.core.api_authentication import BrokerGateJWTAuthentication as JWTAuthentication
 from rest_framework.exceptions import AuthenticationFailed
 from django.contrib.auth.hashers import check_password
 from django.utils import timezone
