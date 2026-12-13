@@ -6,6 +6,7 @@ from apps.ai_engine.services import (
     MarketDataQualityService,
     MarketRegimeService,
     ConsensusDecisionGate,
+    ExecutionQualityReviewService,
 )
 from types import SimpleNamespace
 
@@ -105,3 +106,41 @@ class TrainingRegimeAndAnomalyTests(SimpleTestCase):
         approved, reason = ConsensusDecisionGate().validate(prediction, "BUY")
         self.assertFalse(approved)
         self.assertIn("Volatility regime", reason)
+
+
+class ExecutionQualityReviewTests(SimpleTestCase):
+    def report(self, symbol, currency, direction, requested, executed, fees, status="filled"):
+        order = SimpleNamespace(
+            symbol=symbol,
+            direction=direction,
+            account=SimpleNamespace(currency=currency),
+        )
+        return SimpleNamespace(
+            order=order, requested_price=requested, execution_price=executed,
+            fees=fees, status=status,
+        )
+
+    def test_reports_adverse_slippage_by_side_and_keeps_currencies_separate(self):
+        reports = [
+            self.report("R_100", "USD", "buy", 100, 100.2, 0.15),
+            self.report("R_100", "USD", "sell", 100, 99.8, 0.10),
+            self.report("R_100", "KES", "buy", 100, 100.1, 2.0),
+        ]
+        result = ExecutionQualityReviewService.summarize_reports(reports)
+        usd = next(row for row in result["groups"] if row["currency"] == "USD")
+        kes = next(row for row in result["groups"] if row["currency"] == "KES")
+        self.assertEqual(result["total_reports"], 3)
+        self.assertEqual(usd["fill_count"], 2)
+        self.assertAlmostEqual(usd["average_adverse_slippage_bps"], 20.0)
+        self.assertEqual(usd["fees_total"], 0.25)
+        self.assertAlmostEqual(kes["average_adverse_slippage_bps"], 10.0)
+        self.assertEqual(kes["fees_total"], 2.0)
+
+    def test_missing_prices_and_unconfirmed_statuses_are_not_treated_as_fills(self):
+        reports = [
+            self.report("R_50", "UNKNOWN", "buy", None, None, 0, status="submitted"),
+        ]
+        result = ExecutionQualityReviewService.summarize_reports(reports)
+        self.assertEqual(result["unconfirmed_reports"], 1)
+        self.assertEqual(result["unpriced_reports"], 1)
+        self.assertIsNone(result["groups"][0]["average_adverse_slippage_bps"])
