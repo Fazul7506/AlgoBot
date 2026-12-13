@@ -16,6 +16,30 @@
     <article class="ai-training-stat"><span class="ai-stat-icon ai-stat-icon--purple material-symbols-rounded">bolt</span><div><small>Last trained</small><strong>{% if latest_training_job %}{{ latest_training_job.started_at|timesince }}{% else %}—{% endif %}</strong><small>{% if latest_training_job %}{{ latest_training_job.status|title }}{% else %}No completed run yet{% endif %}</small></div></article>
   </section>
   <nav class="ai-training-tabs" aria-label="AI training sections"><a class="is-active" href="#training-setup"><span class="material-symbols-rounded">play_circle</span> Train Model</a><a href="#training-activity"><span class="material-symbols-rounded">history</span> Training Jobs</a><a href="#trained-models"><span class="material-symbols-rounded">deployed_code</span> Models</a><a href="#training-performance"><span class="material-symbols-rounded">monitoring</span> Performance</a><a href="#training-governance"><span class="material-symbols-rounded">settings</span> Settings</a></nav>
+  <section class="ai-training-panel ai-training-execution-review" aria-labelledby="execution-review-title">
+    <div class="ai-training-panel__heading"><span class="material-symbols-rounded">query_stats</span><div><h2 id="execution-review-title">Post-trade execution review</h2><p>Broker-confirmed fill quality, observed adverse slippage and fees. Results are grouped by instrument and account currency.</p></div></div>
+    {% if execution_quality.total_reports %}
+      <div class="ai-training-stats">
+        <article class="ai-training-stat"><div><small>Recorded execution reports</small><strong>{{ execution_quality.total_reports }}</strong></div></article>
+        <article class="ai-training-stat"><div><small>Unconfirmed reports</small><strong>{{ execution_quality.unconfirmed_reports }}</strong></div></article>
+        <article class="ai-training-stat"><div><small>Missing fill prices</small><strong>{{ execution_quality.unpriced_reports }}</strong></div></article>
+      </div>
+      <div class="table-responsive">
+        <table class="table">
+          <thead><tr><th>Instrument</th><th>Currency</th><th>Fills</th><th>Unconfirmed</th><th>Avg adverse slippage</th><th>Max adverse slippage</th><th>Fees</th></tr></thead>
+          <tbody>
+            {% for item in execution_quality.groups %}
+              <tr><td>{{ item.symbol }}</td><td>{{ item.currency }}</td><td>{{ item.fill_count }}</td><td>{{ item.unconfirmed_count }}</td><td>{% if item.average_adverse_slippage_bps != None %}{{ item.average_adverse_slippage_bps|floatformat:2 }} bps{% else %}Unavailable{% endif %}</td><td>{% if item.max_adverse_slippage_bps != None %}{{ item.max_adverse_slippage_bps|floatformat:2 }} bps{% else %}Unavailable{% endif %}</td><td>{{ item.fees_total|floatformat:4 }} {{ item.currency }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="ai-training-note">{{ execution_quality.currency_policy }} The training cost estimate remains an operator-supplied assumption until it is reconciled against these observed fills.</p>
+    {% else %}
+      <p class="ai-training-empty">No broker execution reports are recorded for this administrator account yet. Live fill slippage cannot be estimated until broker-confirmed execution reports exist.</p>
+    {% endif %}
+  </section>
+
   <div class="ai-training-layout">
     <section class="ai-training-panel ai-training-setup" id="training-setup"><div class="ai-training-panel__heading"><span class="material-symbols-rounded">tune</span><div><h2>Training setup</h2><p>Configure the instruments and validation parameters.</p></div></div>
       <form method="post" data-ai-training-form>{% csrf_token %}<label for="training-symbol">Instruments to train</label><select id="training-symbol" name="symbol" required {% if not symbols %}disabled{% endif %}><option value="__ALL__" selected>All active tradable instruments ({{ catalogue_count }})</option>{% for symbol in symbols %}<option value="{{ symbol }}">{{ symbol }}</option>{% endfor %}</select><p class="ai-training-field-help">Choose “All active tradable instruments” to train the complete broker catalogue in one manual batch.</p>
