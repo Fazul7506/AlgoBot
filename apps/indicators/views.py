@@ -1,4 +1,4 @@
-from core.permissions import BrokerOnboardingRequired
+from apps.core.permissions import BrokerOnboardingRequired
 from rest_framework import generics, permissions, throttling
 from rest_framework.response import Response
 
