@@ -56,6 +56,34 @@ def classification_metrics(y_true: np.ndarray, y_pred: np.ndarray, probability: 
     return result
 
 
+
+def purged_calibration_split(indices: np.ndarray, starts: np.ndarray, ends: np.ndarray, *, fraction: float = 0.20, min_calibration: int = 25, min_training: int = 75) -> tuple[np.ndarray, np.ndarray]:
+    """Split chronological event indices while purging labels crossing calibration start.
+
+    Calibration events are also made non-overlapping so their observations are
+    not treated as independent outcomes when fitting the probability calibrator.
+    """
+    indices = np.asarray(indices, dtype=np.int64)
+    if len(indices) < min_training + min_calibration:
+        raise ValueError("Insufficient observations for a purged calibration split")
+    calibration_count = max(min_calibration, int(len(indices) * fraction))
+    candidates = indices[-calibration_count:]
+    selected = []
+    last_exit = -1
+    for candidate in candidates:
+        if starts[candidate] >= last_exit:
+            selected.append(int(candidate))
+            last_exit = int(ends[candidate])
+    if len(selected) < min_calibration:
+        raise ValueError("Insufficient non-overlapping calibration events")
+    calibration = np.asarray(selected, dtype=np.int64)
+    calibration_start = starts[calibration[0]]
+    training = indices[ends[indices] < calibration_start]
+    if len(training) < min_training:
+        raise ValueError("Insufficient training observations after calibration-boundary purging")
+    return training, calibration
+
+
 def walk_forward_validate(model_factory, X: np.ndarray, y: np.ndarray, returns: np.ndarray, folds: int = 5, *, label_end_indices: np.ndarray | None = None, sample_start_indices: np.ndarray | None = None, cost_bps: float = 0.0, min_probability: float = 0.55) -> dict[str, Any]:
     """Expanding walk-forward validation with label-horizon purging and abstention."""
     n = len(X)
@@ -91,12 +119,13 @@ def walk_forward_validate(model_factory, X: np.ndarray, y: np.ndarray, returns: 
             continue
         # Reserve the latest slice of each training window for probability
         # calibration. The base estimator never sees those calibration labels.
-        calibration_size = max(25, int(len(train_indices) * 0.20))
-        if len(train_indices) - calibration_size < 75:
+        try:
+            base_indices, calibration_indices = purged_calibration_split(
+                train_indices, starts, ends, fraction=0.20, min_calibration=25, min_training=75,
+            )
+        except ValueError:
             continue
-        base_indices = train_indices[:-calibration_size]
-        calibration_indices = train_indices[-calibration_size:]
-        if len(np.unique(y[calibration_indices])) < 2:
+        if len(np.unique(y[base_indices])) < 2 or len(np.unique(y[calibration_indices])) < 2:
             continue
         model = model_factory()
         model.fit(X[base_indices], y[base_indices])
