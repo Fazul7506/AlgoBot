@@ -92,12 +92,59 @@ class InferenceService:
             except Exception as exc:log.exception('AI ensemble inference failed',extra={'symbol':symbol}); return {'direction':'AVOID','probability':0.0,'expected_return':0.0,'risk_score':1.0,'models_used':0,'error':str(exc),'source':'trained_ensemble','consensus':{'decision':'AVOID','probability':0.0,'confidence':0.0,'models_used':0,'reason':'ensemble_inference_error'}}
         return {'direction':'AVOID','probability':0.0,'expected_return':0.0,'risk_score':1.0,'models_used':0,'model_types':[],'source':'no_trained_model','consensus':{'decision':'AVOID','probability':0.0,'confidence':0.0,'models_used':0,'reason':'no_trained_model'}}
 
+class MarketDataQualityService:
+    """Fail-closed checks for point-in-time candle integrity and feed freshness."""
+
+    TIMEFRAME_SECONDS = {"M1": 60, "M2": 120, "M5": 300, "M10": 600, "M15": 900, "M30": 1800, "H1": 3600, "H4": 14400, "D1": 86400}
+
+    def inspect(self, candles, timeframe="M1", market_data=None, now_epoch=None):
+        import time
+        rows = list(candles or [])
+        issues = []
+        if len(rows) < 60:
+            issues.append("insufficient_candles")
+        previous_epoch = None
+        for index, row in enumerate(rows):
+            try:
+                o, h, low, close = (float(row[key]) for key in ("open", "high", "low", "close"))
+                epoch = int(row["epoch"])
+            except (KeyError, TypeError, ValueError, OverflowError):
+                issues.append("invalid_ohlc_or_timestamp")
+                continue
+            if not all(math.isfinite(value) and value > 0 for value in (o, h, low, close)):
+                issues.append("non_finite_or_non_positive_price")
+            if h < max(o, close, low) or low > min(o, close, h):
+                issues.append("invalid_ohlc_relationship")
+            if previous_epoch is not None and epoch <= previous_epoch:
+                issues.append("non_monotonic_candle_timestamps")
+            previous_epoch = epoch
+        if rows and previous_epoch is not None:
+            now = int(now_epoch if now_epoch is not None else time.time())
+            interval = self.TIMEFRAME_SECONDS.get(str(timeframe or "M1").upper(), 60)
+            if previous_epoch > now + interval:
+                issues.append("future_dated_candle")
+            elif now - previous_epoch > max(interval * 3, 180):
+                issues.append("stale_candle_feed")
+        md = market_data or {}
+        if md.get("age_seconds") is not None:
+            try:
+                age = float(md["age_seconds"])
+                maximum = float(getattr(__import__("django.conf", fromlist=["settings"]).settings, "BROKER_MARKET_DATA_MAX_AGE_SECONDS", 30))
+                if not math.isfinite(age) or age < 0 or age > maximum:
+                    issues.append("stale_or_invalid_live_quote")
+            except (TypeError, ValueError, OverflowError):
+                issues.append("invalid_live_quote_age")
+        unique = list(dict.fromkeys(issues))
+        return {"healthy": not unique, "issues": unique, "candles_checked": len(rows), "latest_epoch": previous_epoch}
+
+
 class PredictionService:
     def predict(self,symbol,timeframe,context=None,user=None):
         start=time.perf_counter()
         context=context or {}
         feats=FeatureEngineeringService().build_features(symbol,timeframe,context)
         candles=context.get('candles') or []
+        data_quality = MarketDataQualityService().inspect(candles, timeframe, context.get('market_data'))
         before_epoch=candles[-1].get('epoch') if candles else None
         feedback_accuracy, feedback_return, feedback_count=current_ai_feedback(symbol,timeframe,before_epoch)
         signal_bias, signal_confidence, signal_count=current_strategy_signal_features(symbol,timeframe,before_epoch)
@@ -112,7 +159,7 @@ class PredictionService:
         # Training uses a complete 60-candle feature window. Refuse inference
         # on shorter history rather than padding missing market observations
         # with zeros and presenting the result as a genuine model prediction.
-        if len(candles) < 60 or not feats.get('_candlestick_features_available', False):
+        if not data_quality["healthy"] or len(candles) < 60 or not feats.get('_candlestick_features_available', False):
             raw = {
                 'direction': 'AVOID',
                 'probability': 0.0,
@@ -122,13 +169,14 @@ class PredictionService:
                 'risk_score': 1.0,
                 'models_used': 0,
                 'model_types': [],
-                'source': 'insufficient_market_history',
+                'source': 'market_data_unavailable' if not data_quality['healthy'] else 'insufficient_market_history',
                 'consensus': {
                     'decision': 'AVOID',
                     'probability': 0.0,
                     'confidence': 0.0,
                     'models_used': 0,
-                    'reason': 'insufficient_market_history',
+                    'reason': 'market_data_quality_failed' if not data_quality['healthy'] else 'insufficient_market_history',
+                    'data_quality': data_quality,
                     'required_candles': 60,
                     'available_candles': len(candles),
                     'feature_extraction_available': bool(feats.get('_candlestick_features_available', False)),
@@ -160,7 +208,7 @@ class PredictionService:
                 'model_version': effective_champion.version if effective_champion else None,
                 'model_algorithm': effective_champion.algorithm if effective_champion else None,
                 'evaluation_horizon_candles': 1,
-                'source':raw.get('source'),'consensus':consensus,'feature_set':model_features,'expected_return_available':bool(raw.get('expected_return_available',False)),'expected_return_source':raw.get('expected_return_source','not_estimated_by_direction_classifier'),
+                'source':raw.get('source'),'data_quality':data_quality,'consensus':consensus,'feature_set':model_features,'expected_return_available':bool(raw.get('expected_return_available',False)),'expected_return_source':raw.get('expected_return_source','not_estimated_by_direction_classifier'),
                 'price_action':{k:feats.get(k) for k in FEATURE_NAMES},
                 'feature_values': feats,
                 'ai_feedback':{'accuracy':feedback_accuracy,'mean_return':feedback_return,'sample_count':feedback_count},
@@ -188,10 +236,18 @@ class RecommendationService:
     MIN_CONFIDENCE=65.; MIN_MODELS=1; MIN_CONFLUENCE=.50; MAX_CHOP=.80
     def recommend(self,symbol,prediction,user=None):
         payload=prediction.payload or {}; consensus=payload.get('consensus') or {}; price_action=payload.get('price_action') or {}; decision=_decision(consensus.get('decision',prediction.prediction)); confidence=float(consensus.get('confidence',prediction.confidence) or 0); confidence=confidence*100.0 if 0.0 <= confidence <= 1.0 else confidence; models=int(consensus.get('models_used',payload.get('models_used',0)) or 0); confluence=_num(price_action.get('confluence_score')); chop=_num(price_action.get('chop_score')); alignment=_num(price_action.get('mtf_alignment'))
-        blocked=chop>self.MAX_CHOP or confluence<self.MIN_CONFLUENCE or (alignment==0 and abs(_num(price_action.get('trend_score')))>0.15)
+        strategy_signal = payload.get('strategy_signal') or {}
+        strategy_bias = _num(strategy_signal.get('bias'))
+        strategy_count = int(strategy_signal.get('sample_count', 0) or 0)
+        strategy_direction = 'BUY' if strategy_bias > 0 else 'SELL' if strategy_bias < 0 else 'AVOID'
+        data_quality = payload.get('data_quality') or {}
+        data_unhealthy = data_quality.get('healthy') is False
+        strategy_unavailable = strategy_count < 1 or strategy_direction not in {'BUY', 'SELL'}
+        strategy_conflict = not strategy_unavailable and strategy_direction != decision
+        blocked=chop>self.MAX_CHOP or confluence<self.MIN_CONFLUENCE or (alignment==0 and abs(_num(price_action.get('trend_score')))>0.15) or data_unhealthy or strategy_unavailable or strategy_conflict
         actionable=decision in {'BUY','SELL'} and confidence>=self.MIN_CONFIDENCE and models>=self.MIN_MODELS and not blocked
-        rec=decision if actionable else 'WAIT'; risk='high' if prediction.risk_score>.6 else 'medium' if prediction.risk_score>.3 else 'low'; evidence={**payload,'consensus':{**consensus,'decision':decision,'confidence':confidence,'actionable':actionable},'price_action_gate':{'confluence':confluence,'chop':chop,'mtf_alignment':alignment,'blocked':blocked}}
-        return AIRecommendation.objects.create(user=user,symbol=symbol,recommendation=rec,confidence=confidence,risk_level=risk,reason=f'{rec} based on ensemble consensus {decision}, {confidence:.1f}% confidence, price-action confluence {confluence:.2f} and chop {chop:.2f}.',evidence=evidence)
+        rec=decision if actionable else 'WAIT'; risk='high' if prediction.risk_score>.6 else 'medium' if prediction.risk_score>.3 else 'low'; evidence={**payload,'consensus':{**consensus,'decision':decision,'confidence':confidence,'actionable':actionable},'strategy_confirmation':{'direction':strategy_direction,'sample_count':strategy_count,'conflict':strategy_conflict,'unavailable':strategy_unavailable},'data_quality_gate':data_quality,'price_action_gate':{'confluence':confluence,'chop':chop,'mtf_alignment':alignment,'blocked':blocked}}
+        return AIRecommendation.objects.create(user=user,symbol=symbol,recommendation=rec,confidence=confidence,risk_level=risk,reason=f'{rec} based on ensemble consensus {decision}, {confidence:.1f}% confidence; strategy confirmation={strategy_direction}, data healthy={not data_unhealthy}, price-action confluence={confluence:.2f}, chop={chop:.2f}.',evidence=evidence)
 
 class ConsensusDecisionGate:
     MIN_CONFIDENCE=65.
