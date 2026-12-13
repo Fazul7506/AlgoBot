@@ -12,7 +12,7 @@ from django.utils import timezone
 from . import constants as c
 from .exceptions import BrokerRoutingError, BrokerAuthenticationError, BrokerConnectionError, BrokerOrderError
 from .models import Broker, BrokerAccount, BrokerConnection, Order, ExecutionReport, Position, TradeReconciliation
-from core.billing_entitlements import check
+from apps.core.billing_entitlements import check
 
 logger = logging.getLogger(__name__)
 
