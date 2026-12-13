@@ -19,7 +19,7 @@ from rest_framework.permissions import IsAuthenticated
 from apps.analysis.advanced import analyze_candles
 from apps.analysis.broker_intelligence import build_account_risk_context
 from apps.brokers.services import BrokerRegistry, SynchronizationService
-from core.account_context import get_active_account
+from apps.core.account_context import get_active_account
 from apps.market_data.models import MarketSnapshot, MarketSymbol
 from apps.market_data.services import MarketDataService
 from apps.strategies.models import StrategySignal
@@ -28,7 +28,7 @@ from apps.market_data.historical import persist_broker_chart_history, persist_br
 from apps.market_data.constants import TIMEFRAMES
 from apps.market_data.research_data import ResearchDataService
 from apps.ai_engine.services import PredictionService, RecommendationService
-from core.permissions import BrokerOnboardingRequired
+from apps.core.permissions import BrokerOnboardingRequired
 
 
 ANALYSIS_MARKETS_CACHE_SECONDS = 60

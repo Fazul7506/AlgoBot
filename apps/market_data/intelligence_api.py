@@ -5,14 +5,14 @@ from decimal import Decimal
 from django.utils import timezone
 from django.db.models import Q
 from rest_framework.decorators import api_view, permission_classes
-from core.permissions import BrokerOnboardingRequired
+from apps.core.permissions import BrokerOnboardingRequired
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from .services import MarketDataService
 from apps.brokers.models import Order, Position
 from apps.strategies.models import StrategySignal
-from core.account_context import get_active_account
+from apps.core.account_context import get_active_account
 
 SNAPSHOT_FRESHNESS_SECONDS = 30
 SIGNAL_ACTIVE_SECONDS = 300

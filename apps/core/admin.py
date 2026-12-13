@@ -1,6 +1,6 @@
 """Django admin configuration for core models."""
 from django.contrib import admin
-from core.models import (
+from apps.core.models import (
     UserProfile, Subscription, PasswordResetToken, BotSettings,
     Invoice, Payment, PaymentWebhookEvent, ReferralReward, EncryptedCredential
 )

@@ -10,7 +10,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from apps.brokers.models import BrokerAccount
-from core.services.encryption_service import CredentialEncryptionService
+from apps.core.services.encryption_service import CredentialEncryptionService
 
 
 class Command(BaseCommand):

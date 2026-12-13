@@ -3,7 +3,7 @@ from django.db import models
 from django.db.models import Q
 from django.utils import timezone
 
-from core.services.encryption_service import CredentialEncryptionService
+from apps.core.services.encryption_service import CredentialEncryptionService
 from . import constants as c
 
 choices = lambda xs: [(x, x.replace('_', ' ').title()) for x in xs]

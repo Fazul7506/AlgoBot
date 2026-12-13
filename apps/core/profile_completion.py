@@ -1,5 +1,5 @@
 """Authoritative profile-completion policy shared by authentication and middleware."""
-from core.models import UserProfile
+from apps.core.models import UserProfile
 
 
 def profile_is_complete(user):

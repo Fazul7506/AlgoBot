@@ -7,7 +7,7 @@ from django.db import DatabaseError
 from django.db.models import Q
 from django.utils import timezone
 from apps.observability.models import AuditEvent
-from core.models import Subscription
+from apps.core.models import Subscription
 
 @dataclass(frozen=True)
 class PlanEntitlement:

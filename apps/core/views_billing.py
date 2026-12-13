@@ -17,9 +17,9 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from core.models import Invoice, Payment, Subscription
-from core.services.payment_reconciler import PaymentReconciler
-from core.services.payment_service import PaymentService
+from apps.core.models import Invoice, Payment, Subscription
+from apps.core.services.payment_reconciler import PaymentReconciler
+from apps.core.services.payment_service import PaymentService
 
 
 @dataclass(frozen=True)

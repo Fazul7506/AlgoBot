@@ -7,21 +7,21 @@ from rest_framework.routers import DefaultRouter
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import render, redirect
 
-from core.views_auth import (
+from apps.core.views_auth import (
     CustomTokenObtainPairView, CustomTokenRefreshSerializer, register, login_view, change_password, browser_api_token, logout_view,
     UserProfileViewSet, BotSettingsViewSet, SubscriptionViewSet,
 )
-from core.browser_views import browser_logout
-from core.browser_auth import two_factor_challenge_page
+from apps.core.browser_views import browser_logout
+from apps.core.browser_auth import two_factor_challenge_page
 from rest_framework_simplejwt.views import TokenRefreshView
-from core.google_auth import google_login_start, google_login_callback
-from core.dashboard_api import DashboardViewSet
+from apps.core.google_auth import google_login_start, google_login_callback
+from apps.core.dashboard_api import DashboardViewSet
 from apps.market_data.web_views import market_catalogue
 from apps.monitoring import views as monitoring_views
 from apps.market_data.signal_views import strategy_signals
 from apps.market_data.signals_workspace_api import signals_workspace_api
 from apps.market_data import views as market_data_views
-from core.views import (
+from apps.core.views import (
     broker_connect_page, broker_marketplace_page, submit_broker_marketplace_request, home, login_page,
     register_page, dashboard_page, markets_page, strategies_page, trading_page,
     backtesting_page, predictions_page, settings_page, profile_page, profile_completion_page,
@@ -30,26 +30,26 @@ from core.views import (
     about_page, public_status_page, risk_page, orders_page, positions_page,
     signals_page, analysis_page, operations_module_page, strategy_builder_page,
 )
-from core.views_trade_history import trade_history_page
-from core.views_automation import workflow_templates_page
-from core.views_deriv_oauth_safe import callback
-from core.views_payment import intasend_webhook, pesapal_webhook, pesapal_callback, paypal_webhook, paypal_return
-from core.views_billing import (
+from apps.core.views_trade_history import trade_history_page
+from apps.core.views_automation import workflow_templates_page
+from apps.core.views_deriv_oauth_safe import callback
+from apps.core.views_payment import intasend_webhook, pesapal_webhook, pesapal_callback, paypal_webhook, paypal_return
+from apps.core.views_billing import (
     billing_plans, billing_status, billing_checkout, billing_checkout_start,
     billing_change_plan, billing_cancel, billing_reconcile,
     billing_success_page, billing_cancel_page,
 )
-from core.views_operations_v2 import operations_center
-from core.views_portfolio_v2 import portfolio_center, performance_center, trade_postmortems
-from core.views_entitlements import billing_entitlements
-from core.settings_api import account_settings_api
-from core.views_oauth import disconnect_deriv, refresh_deriv_token, deriv_account_status, reconnect_deriv
+from apps.core.views_operations_v2 import operations_center
+from apps.core.views_portfolio_v2 import portfolio_center, performance_center, trade_postmortems
+from apps.core.views_entitlements import billing_entitlements
+from apps.core.settings_api import account_settings_api
+from apps.core.views_oauth import disconnect_deriv, refresh_deriv_token, deriv_account_status, reconnect_deriv
 from apps.developer import views as developer_views
 from apps.notifications.channel_views import notification_channels_page
 from apps.monitoring import views as monitoring_views
 from apps.brokers.workspace_views import broker_integration_management_page, broker_integration_assistant_chat
 
-from core.views_profile import profile_page, profile_picture
+from apps.core.views_profile import profile_page, profile_picture
 
 
 def billing_success_dispatch(request):
@@ -125,8 +125,8 @@ urlpatterns = [
     path("mission-control/", monitoring_views.mission_control, name="mission-control"),
     path("operations/mission-control/", staff_member_required(monitoring_views.mission_control), name="mission-control-page"),
     path("api/monitoring/", include("apps.monitoring.urls")),
-    path("api/security/sessions/", include("core.security_sessions_urls")),
-    path("api/security/", include("core.security_settings_urls")),
+    path("api/security/sessions/", include("apps.core.security_sessions_urls")),
+    path("api/security/", include("apps.core.security_settings_urls")),
     path("observability/", login_required(lambda request: render(request, "observability/control_center.html")), name="observability_control_center"),
     path("api/observability/", include("apps.observability.urls")),
     path("risk/", login_required(risk_page), name="risk_page"),

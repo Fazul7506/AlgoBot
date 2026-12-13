@@ -557,8 +557,8 @@ class PaymentService:
 
     def capture_paypal_order(self, order_id):
         """Capture only an approved order that maps to an existing local invoice."""
-        from core.models import Invoice
-        from core.services.payment_reconciler import PaymentReconciler
+        from apps.core.models import Invoice
+        from apps.core.services.payment_reconciler import PaymentReconciler
         order_id = str(order_id or "").strip()
         if not order_id or not order_id.isalnum():
             return {"paid": False, "state": "INVALID_ORDER"}
@@ -645,7 +645,7 @@ class PaymentService:
 
     def handle_webhook(self, payload: bytes | dict, sig_header: str = "", provider: str | None = None) -> Optional[dict]:
         """Compatibility entry point that delegates to the canonical reconciler."""
-        from core.services.payment_reconciler import PaymentReconciler
+        from apps.core.services.payment_reconciler import PaymentReconciler
         selected = str(provider or self.provider).lower().strip()
         if selected == self.INTASEND:
             return PaymentReconciler.handle_intasend_webhook(payload)
@@ -658,7 +658,7 @@ class PaymentService:
 
     def handle_pesapal_callback(self, order_tracking_id: str, merchant_reference: str = ""):
         """Compatibility entry point that delegates to the canonical reconciler."""
-        from core.services.payment_reconciler import PaymentReconciler
+        from apps.core.services.payment_reconciler import PaymentReconciler
         return PaymentReconciler.handle_pesapal_callback(order_tracking_id, merchant_reference)
 
     def get_pesapal_transaction_status(self, order_tracking_id: str) -> Optional[dict]:
@@ -751,7 +751,7 @@ class PaymentService:
             return {"ok": False, "status": "network_error"}
 
     def create_invoice_record(self, user, amount_cents: int, currency: str = "USD"):
-        from core.models import Invoice
+        from apps.core.models import Invoice
         return Invoice.objects.create(user=user, amount_cents=amount_cents, currency=currency)
 
     def _pesapal_access_token(self) -> Optional[str]:

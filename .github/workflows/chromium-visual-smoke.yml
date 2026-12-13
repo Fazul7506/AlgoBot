@@ -55,7 +55,7 @@ jobs:
           import os
           from django.contrib.auth import get_user_model
           from django.utils import timezone
-          from core.models import UserProfile
+          from apps.core.models import UserProfile
 
           User = get_user_model()
           username = os.environ["ALGOBOT_VISUAL_USERNAME"]

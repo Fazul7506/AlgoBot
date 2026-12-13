@@ -18,7 +18,7 @@ LOGGING = {
         },
     },
     "filters": {
-        "sensitive_query": {"()": "core.middleware.sensitive_query_log.SensitiveQueryLogFilter"},
+        "sensitive_query": {"()": "apps.core.middleware.sensitive_query_log.SensitiveQueryLogFilter"},
     },
     "handlers": {
         "console": {"level": "INFO", "class": "logging.StreamHandler", "formatter": "verbose", "filters": ["sensitive_query"]},

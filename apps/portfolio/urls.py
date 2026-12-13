@@ -1,6 +1,6 @@
 from django.urls import include, path
 from rest_framework.decorators import api_view, permission_classes
-from core.permissions import BrokerOnboardingRequired
+from apps.core.permissions import BrokerOnboardingRequired
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.routers import DefaultRouter

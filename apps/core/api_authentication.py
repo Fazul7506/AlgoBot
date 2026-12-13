@@ -3,7 +3,7 @@ from rest_framework.authentication import SessionAuthentication
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
-from core.models import UserProfile
+from apps.core.models import UserProfile
 
 
 class BrowserSessionAuthentication(SessionAuthentication):

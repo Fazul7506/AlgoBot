@@ -12,8 +12,8 @@ from apps.notifications.models import Notification
 from apps.strategies.models import StrategySignal
 from apps.brokers.models import Position
 from apps.brokers.serializers import BrokerAccountSerializer
-from core.account_context import get_active_account
-from core.permissions import BrokerOnboardingRequired
+from apps.core.account_context import get_active_account
+from apps.core.permissions import BrokerOnboardingRequired
 
 
 class DashboardViewSet(viewsets.ViewSet):

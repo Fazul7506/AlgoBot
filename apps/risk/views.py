@@ -2,7 +2,7 @@ from rest_framework import viewsets, permissions, response
 from .models import RiskProfile, RiskRule, RiskAssessment, Exposure, DrawdownHistory
 from django.db.models import Q
 from .serializers import *
-from core.permissions import BrokerOnboardingRequired
+from apps.core.permissions import BrokerOnboardingRequired
 
 
 class OwnQuerysetMixin:

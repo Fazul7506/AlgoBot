@@ -17,13 +17,13 @@ from django.contrib.auth.models import User
 from django.db import IntegrityError, transaction
 from django.shortcuts import redirect
 from django.utils import timezone
-from core.auth_redirects import safe_auth_destination
+from apps.core.auth_redirects import safe_auth_destination
 from django.views.decorators.http import require_GET
 
-from core.models import BotSettings, GoogleIdentity, Subscription, UserProfile
+from apps.core.models import BotSettings, GoogleIdentity, Subscription, UserProfile
 
 logger = logging.getLogger("account_auth")
-from core.auth_rate_limit import allow_auth_attempt
+from apps.core.auth_rate_limit import allow_auth_attempt
 _STATE_KEY = "algobot_google_login_state"
 _STARTED_KEY = "algobot_google_login_started"
 _NONCE_KEY = "algobot_google_login_nonce"
@@ -339,7 +339,7 @@ def google_login_callback(request):
     # Every Google login resumes from persisted onboarding state. Session flags
     # must never decide whether an incomplete profile can enter the application.
     request.session.pop("broker_onboarding_next", None)
-    from core.profile_completion import profile_is_complete
+    from apps.core.profile_completion import profile_is_complete
     if not profile_is_complete(user):
         return redirect("profile_completion_page")
     return redirect("dashboard_page")

@@ -14,12 +14,12 @@ from concurrent.futures import ThreadPoolExecutor
 from django.core.cache import cache
 from django.db import close_old_connections
 from rest_framework.decorators import api_view, permission_classes
-from core.permissions import BrokerOnboardingRequired
+from apps.core.permissions import BrokerOnboardingRequired
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
 
-from core.account_context import get_active_account
+from apps.core.account_context import get_active_account
 from .deriv_sync import _request, sync_active_symbols
 from .models import Candle, Tick
 from .services import MarketDataService

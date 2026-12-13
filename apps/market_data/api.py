@@ -1,7 +1,7 @@
 import asyncio
 from django.core.cache import cache
 from rest_framework.decorators import api_view, permission_classes
-from core.permissions import BrokerOnboardingRequired
+from apps.core.permissions import BrokerOnboardingRequired
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
@@ -15,7 +15,7 @@ from . import broker_native
 from .constants import TIMEFRAMES
 from apps.brokers.services import BrokerRegistry
 from apps.brokers.exceptions import BrokerConnectionError, BrokerAuthenticationError, BrokerOrderError
-from core.account_context import get_active_account
+from apps.core.account_context import get_active_account
 
 
 def _limit(request, default=500, maximum=1000):

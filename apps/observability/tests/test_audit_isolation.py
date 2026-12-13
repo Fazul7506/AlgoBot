@@ -3,7 +3,7 @@ from django.http import HttpResponse
 from django.test import RequestFactory, TestCase
 
 from apps.observability.models import AuditEvent
-from core.middleware.activity_middleware import ActivityMiddleware
+from apps.core.middleware.activity_middleware import ActivityMiddleware
 
 
 class AuditApiIsolationTests(TestCase):
@@ -70,7 +70,7 @@ class AuditApiIsolationTests(TestCase):
             {"detail": "Authentication credentials were not provided.", "code": "not_authenticated"},
             status=401,
         )
-        with patch("core.middleware.activity_middleware.messages.add_message") as add_message:
+        with patch("apps.core.middleware.activity_middleware.messages.add_message") as add_message:
             ActivityMiddleware._bridge_message(request, response)
         add_message.assert_not_called()
 

@@ -2,14 +2,15 @@ from django.apps import AppConfig
 
 
 class CoreConfig(AppConfig):
-    name = 'core'
+    name = 'apps.core'
+    label = 'core'
 
     def ready(self):
-        import core.signals  # noqa: F401
+        import apps.core.signals  # noqa: F401
         
         # Validate OAuth configuration on startup (production only)
         from django.conf import settings
-        from core.services.oauth_service import DerivOAuthService
+        from apps.core.services.oauth_service import DerivOAuthService
         
         if not settings.DEBUG:
             # Only validate in production

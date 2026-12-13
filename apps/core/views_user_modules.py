@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from apps.automation.models import ScheduledTask, Workflow, WorkflowExecution
 from apps.developer.models import APIKey
 from apps.observability.models import AuditEvent
-from core.account_context import get_active_account
+from apps.core.account_context import get_active_account
 
 
 def _account(request):
@@ -31,11 +31,11 @@ def security_workspace(request):
     from django.contrib import messages
     from django.contrib.auth import update_session_auth_hash
     from django.db import transaction
-    from core.models import UserProfile
-    from core.services.two_factor_service import (
+    from apps.core.models import UserProfile
+    from apps.core.services.two_factor_service import (
         TwoFactorService, generate_recovery_codes, verify_user_code,
     )
-    from core.auth_rate_limit import allow_auth_attempt
+    from apps.core.auth_rate_limit import allow_auth_attempt
 
     profile, _ = UserProfile.objects.get_or_create(user=request.user)
     setup_uri = ""

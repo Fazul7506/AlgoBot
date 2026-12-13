@@ -7,7 +7,7 @@ import secrets
 from django.conf import settings
 from django.db import transaction
 
-from core.services.encryption_service import CredentialEncryptionService
+from apps.core.services.encryption_service import CredentialEncryptionService
 
 try:
     import pyotp

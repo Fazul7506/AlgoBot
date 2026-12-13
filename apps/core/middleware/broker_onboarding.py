@@ -52,7 +52,7 @@ class BrokerOnboardingMiddleware:
         # Verify email before profile completion on protected trading routes.
         # This preserves the account-verification sequence for legacy sessions
         # while still preventing incomplete profiles from reaching the funnel.
-        from core.broker_onboarding import has_authorized_broker_connection, has_verified_account_email
+        from apps.core.broker_onboarding import has_authorized_broker_connection, has_verified_account_email
         protected_workspace = any(
             path.startswith(prefix) for prefix in self.PROTECTED_BROWSER_PREFIXES
         )
@@ -69,7 +69,7 @@ class BrokerOnboardingMiddleware:
             "/brokers/connect/",
         )
         if any(path.startswith(prefix) for prefix in profile_required_prefixes):
-            from core.profile_completion import profile_is_complete
+            from apps.core.profile_completion import profile_is_complete
             if not profile_is_complete(user):
                 return redirect("profile_completion_page")
         if not protected_workspace:

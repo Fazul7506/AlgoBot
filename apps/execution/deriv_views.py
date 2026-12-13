@@ -7,8 +7,8 @@ from apps.brokers.exceptions import (
     BrokerConnectionError,
     BrokerOrderError,
 )
-from core.permissions import BrokerOnboardingRequired
-from core.account_context import get_active_account
+from apps.core.permissions import BrokerOnboardingRequired
+from apps.core.account_context import get_active_account
 
 
 class DerivTradingActionView(views.APIView):

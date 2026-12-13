@@ -17,7 +17,7 @@ from django.utils import timezone
 
 from apps.brokers.models import BrokerAccount, BrokerConnection
 from apps.brokers.services import BrokerConnectionService
-from core.services.oauth_service import DerivOAuthService
+from apps.core.services.oauth_service import DerivOAuthService
 
 
 DERIV_ACCOUNTS_URL = settings.DERIV_OPTIONS_ACCOUNTS_URL

@@ -8,7 +8,7 @@ from django.core.serializers.json import DjangoJSONEncoder
 from .registry import registry
 from .repositories import StrategyRepository, StrategyExecutionRepository, StrategySignalRepository, StrategyPerformanceRepository
 from .validator import StrategyValidationService
-from core.billing_entitlements import check, check_live_order
+from apps.core.billing_entitlements import check, check_live_order
 
 log = logging.getLogger(__name__)
 

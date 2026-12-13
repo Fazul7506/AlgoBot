@@ -8,7 +8,7 @@ from functools import wraps
 
 from django.http import JsonResponse
 
-from core.account_context import get_active_account
+from apps.core.account_context import get_active_account
 
 logger = logging.getLogger("broker_onboarding")
 
@@ -19,7 +19,7 @@ def has_verified_account_email(user):
         return False
     if not str(getattr(user, "email", "") or "").strip():
         return False
-    from core.models import UserProfile
+    from apps.core.models import UserProfile
     return UserProfile.objects.filter(user_id=user.pk, email_verified=True).exists()
 
 
