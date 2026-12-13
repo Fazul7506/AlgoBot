@@ -39,7 +39,7 @@ def main() -> int:
 
     if failures:
         print("App-owned template compilation failures:")
-        print("\\n".join(failures))
+        print("\n".join(failures))
         return 1
     print(f"Compiled {len(files)} app-owned Django templates successfully.")
     return 0
