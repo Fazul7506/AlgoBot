@@ -8,7 +8,7 @@ from io import BytesIO
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 
-from core.models import UserProfile
+from apps.core.models import UserProfile
 
 
 class Command(BaseCommand):
