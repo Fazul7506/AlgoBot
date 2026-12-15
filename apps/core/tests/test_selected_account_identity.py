@@ -39,9 +39,43 @@ class SelectedAccountIdentityTests(SimpleTestCase):
         self.assertIsNone(resolved)
         self.assertNotIn(SESSION_KEY, session)
 
-    def test_empty_selection_does_not_pick_an_arbitrary_account(self):
+    def test_empty_selection_recovers_only_one_verified_connected_account(self):
+        account = SimpleNamespace(
+            pk=12,
+            is_connection_eligible=True,
+            last_synced_at=object(),
+            broker=SimpleNamespace(broker_type="deriv"),
+            account_type="demo",
+        )
+        queryset = MagicMock()
+        queryset.select_related.return_value = queryset
+        queryset.distinct.return_value = queryset
+        queryset.filter.return_value = queryset
+        queryset.order_by.return_value = [account]
         session = {}
-        with patch("apps.core.account_context.BrokerAccount.objects.filter") as query:
-            resolved = _resolve_active_account(SimpleNamespace(pk=4), session)
+
+        with patch("apps.core.account_context.BrokerAccount.objects.filter", return_value=queryset):
+            resolved = _resolve_active_account(SimpleNamespace(pk=4), session, broker_type="deriv")
+
+        self.assertIs(resolved, account)
+        self.assertEqual(session[SESSION_KEY], account.pk)
+
+    def test_empty_selection_does_not_choose_between_multiple_connected_accounts(self):
+        accounts = [
+            SimpleNamespace(pk=12, is_connection_eligible=True, last_synced_at=object(),
+                             broker=SimpleNamespace(broker_type="deriv"), account_type="demo"),
+            SimpleNamespace(pk=13, is_connection_eligible=True, last_synced_at=object(),
+                             broker=SimpleNamespace(broker_type="deriv"), account_type="real"),
+        ]
+        queryset = MagicMock()
+        queryset.select_related.return_value = queryset
+        queryset.distinct.return_value = queryset
+        queryset.filter.return_value = queryset
+        queryset.order_by.return_value = accounts
+        session = {}
+
+        with patch("apps.core.account_context.BrokerAccount.objects.filter", return_value=queryset):
+            resolved = _resolve_active_account(SimpleNamespace(pk=4), session, broker_type="deriv")
+
         self.assertIsNone(resolved)
-        query.assert_not_called()
+        self.assertNotIn(SESSION_KEY, session)
