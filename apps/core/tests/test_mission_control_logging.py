@@ -81,16 +81,21 @@ class ExpectedRequestNoiseFilterTests(SimpleTestCase):
             "/credentials.json", "/secrets.json", "/env.txt",
             "/actuator/env", "/api/actuator/env", "/appsettings.Production.json",
             "/config/config.js", "/.gitlab-ci.yml", "/auth",
+            "/static/css/base_shell.css?v=20261104-workspace-tabs1",
+            "/https:/fonts.googleapis.com/css2", "/#app-content",
         ):
             with self.subTest(path=path):
                 record = self._record(404, path)
                 self.assertTrue(noise_filter.filter(record))
                 self.assertEqual(record.levelno, logging.INFO)
 
-    def test_unrelated_not_found_remains_warning(self):
-        record = self._record(404, "/api/brokers/unknown-feature/")
-        self.assertTrue(ExpectedRequestNoiseFilter().filter(record))
-        self.assertEqual(record.levelno, logging.WARNING)
+    def test_unrelated_not_found_and_real_missing_static_asset_remain_warning(self):
+        noise_filter = ExpectedRequestNoiseFilter()
+        for path in ("/api/brokers/unknown-feature/", "/static/css/actually-missing.css"):
+            with self.subTest(path=path):
+                record = self._record(404, path)
+                self.assertTrue(noise_filter.filter(record))
+                self.assertEqual(record.levelno, logging.WARNING)
 
     def test_anonymous_browser_token_401_is_filtered(self):
         record = self._record(401, "/api/auth/browser-token/")
