@@ -1,24 +1,39 @@
-/* Canonical AlgoBot monetary display.
- * AlgoBot is USD-only. Every monetary value and placeholder uses "$".
- * Currency metadata from providers is retained for audit but never changes
- * AlgoBot's display currency. This is formatting only, not conversion.
+/* Canonical monetary display. Use the currency supplied by the authoritative
+ * broker snapshot. Unknown currency is rendered without a currency symbol;
+ * never infer USD or convert values.
  */
 (() => {
   'use strict';
   if (window.__algoBotMoneyDisplay) return;
   window.__algoBotMoneyDisplay = true;
-  const CURRENCY = 'USD';
-  const SYMBOL = '$';
+  const DEFAULT_CURRENCY = '';
   const numberFor = value => {
     if (value == null || value === '' || typeof value === 'boolean') return 0;
     const number = Number(value);
     return Number.isFinite(number) ? number : 0;
   };
-  const symbolFor = () => SYMBOL;
-  const format = value => SYMBOL + numberFor(value).toLocaleString(undefined, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2
-  });
+  const symbolFor = currency => {
+    const code = String(currency || '').trim().toUpperCase();
+    if (!/^[A-Z]{3}$/.test(code)) return '';
+    try {
+      const parts = new Intl.NumberFormat(undefined, {style: 'currency', currency: code}).formatToParts(0);
+      return parts.find(part => part.type === 'currency')?.value || code;
+    } catch (_) {
+      return code + ' ';
+    }
+  };
+  const format = (value, currency = DEFAULT_CURRENCY) => {
+    const amount = numberFor(value);
+    const code = String(currency || '').trim().toUpperCase();
+    if (/^[A-Z]{3}$/.test(code)) {
+      try {
+        return new Intl.NumberFormat(undefined, {style: 'currency', currency: code, minimumFractionDigits: 2, maximumFractionDigits: 2}).format(amount);
+      } catch (_) {
+        return code + ' ' + amount.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+      }
+    }
+    return amount.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  };
   // Normalize bare numeric text in monetary UI containers after both initial
   // render and asynchronous DOM updates. This is presentation-only; provider
   // payloads and stored account currency metadata are never changed.
@@ -55,11 +70,11 @@
   else startNormalization();
 
   window.AlgoBotMoney = Object.freeze({
-    currency: CURRENCY,
-    symbol: SYMBOL,
+    currency: DEFAULT_CURRENCY,
+    symbol: '',
     symbolFor,
     format,
-    formatUSD: format,
+    formatUSD: value => format(value, 'USD'),
     numberFor,
     isValid: value => value != null && value !== '' && typeof value !== 'boolean' && Number.isFinite(Number(value))
   });

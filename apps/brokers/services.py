@@ -6,7 +6,7 @@ from decimal import Decimal
 
 from asgiref.sync import sync_to_async
 from django.conf import settings
-from django.db import IntegrityError, close_old_connections
+from django.db import IntegrityError, close_old_connections, transaction
 from django.utils import timezone
 
 from . import constants as c
@@ -306,6 +306,25 @@ class OrderManagementSystem:
 
 
 class ExecutionManagementSystem:
+    @staticmethod
+    def _claim_for_submission(order_id):
+        """Atomically claim an approved broker order exactly once."""
+        with transaction.atomic():
+            locked = Order.objects.select_for_update().get(pk=order_id)
+            if locked.status in OrderManagementSystem.TERMINAL_STATUSES:
+                return locked, False
+            routing = locked.routing_context if isinstance(locked.routing_context, dict) else {}
+            if locked.status in {"pending", "submitted"} or routing.get("reconciliation_required"):
+                raise BrokerConnectionError(
+                    "Broker submission state is unresolved; reconcile the existing order before retrying."
+                )
+            if locked.status not in {"approved", "queued"}:
+                raise BrokerOrderError(f"Broker order in {locked.status} state is not eligible for submission")
+            locked.status = "submitted"
+            locked.submitted_at = timezone.now()
+            locked.save(update_fields=["status", "submitted_at", "updated_at"])
+            return locked, True
+
     async def _mark_connection_issue(self, order, state):
         context = dict(order.routing_context or {})
         context['execution_state'] = state
@@ -316,7 +335,13 @@ class ExecutionManagementSystem:
         await sync_to_async(BrokerConnection.objects.filter(broker_account=order.account).update)(status='degraded', updated_at=timezone.now())
 
     async def execute(self, order):
-        start = time.perf_counter(); order.status = 'submitted'; order.submitted_at = timezone.now(); await sync_to_async(order.save)(update_fields=['status', 'submitted_at', 'updated_at'])
+        order, claimed = await sync_to_async(self._claim_for_submission, thread_sensitive=True)(order.pk)
+        if not claimed:
+            report = await sync_to_async(order.execution_reports.order_by("-id").first, thread_sensitive=True)()
+            if report is not None:
+                return report
+            raise BrokerConnectionError("This broker order is already terminal or unresolved; it will not be submitted again.")
+        start = time.perf_counter()
         adapter = await async_broker_adapter(order.account, order.broker); timeout = float(getattr(settings, 'BROKER_ORDER_TIMEOUT_SECONDS', 20))
         try:
             result = await asyncio.wait_for(adapter.place_order(order), timeout=timeout)
@@ -380,6 +405,26 @@ class ExecutionManagementSystem:
             latency=result.get('latency', latency), fees=Decimal(str(result.get('fees', 0))),
             status=status_value, raw_report=result,
         )
+        try:
+            routing_context = order.routing_context if isinstance(order.routing_context, dict) else {}
+            prediction_id = routing_context.get("prediction_id")
+            from apps.ai_engine.decision_tape import record_signal_event
+            from apps.ai_engine.models import Prediction
+            prediction = await sync_to_async(Prediction.objects.filter(pk=prediction_id).first)() if prediction_id else None
+            correlation_id = f"prediction:{prediction.pk}" if prediction else str(routing_context.get("correlation_id") or f"broker-order:{order.pk}")
+            await sync_to_async(record_signal_event, thread_sensitive=True)(
+                event_type="broker_execution_report", status=status_value,
+                correlation_id=correlation_id, user=order.user, prediction=prediction,
+                decision=order.direction, reason="Broker execution report persisted",
+                broker_order_id=str(order.broker_order_id or ""), broker_report_id=str(report.pk),
+                broker_latency_ms=float(result.get("latency") or latency or 0),
+                payload={"broker_type": order.broker.broker_type, "symbol": order.symbol,
+                         "status": status_value, "execution_price": str(executed),
+                         "requested_price": str(requested), "fees": str(result.get("fees", 0))},
+            )
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("signal decision tape broker report persistence failed", extra={"broker_order_id": order.pk})
         if status_value == "filled":
             routing = order.routing_context if isinstance(order.routing_context, dict) else {}
             automation = routing.get("automation") if isinstance(routing.get("automation"), dict) else {}
@@ -403,6 +448,8 @@ class ExecutionEngine:
         routing = dict(data.get('routing_context') or {})
         account = data.get('account') or SmartOrderRouter().route(user, data.get('symbol'))
         client_order_id = str(data.get('client_order_id') or '').strip()
+        if (routing.get('ai_assisted') or routing.get('automation')) and not client_order_id:
+            raise BrokerRoutingError('AI-assisted and automated broker submissions require a stable client_order_id idempotency key.')
         if account.user_id != user.id: raise BrokerRoutingError('The selected broker account does not belong to this user')
         if not account.is_connection_eligible: raise BrokerRoutingError('The selected broker account is not connected or its credentials are not usable')
         verified_environment = account.account_type
@@ -422,9 +469,10 @@ class ExecutionEngine:
                 if existing.status in {'pending', 'submitted', 'queued', 'approved'}:
                     raise BrokerRoutingError(f'Duplicate client order id {client_order_id}; the existing order has unresolved execution state and must be reconciled before retrying.')
                 if existing.status in OrderManagementSystem.RETRYABLE_STATUSES and not existing.broker_order_id:
-                    routing['retry_of_order_id'] = existing.id
-                else:
-                    raise BrokerRoutingError(f'Duplicate client order id {client_order_id}; the existing order already has execution state.')
+                    raise BrokerRoutingError(
+                        f'Previous order {client_order_id} was definitively rejected. Use a new client_order_id for a distinct retry.'
+                    )
+                raise BrokerRoutingError(f'Duplicate client order id {client_order_id}; the existing order already has execution state.')
 
         symbol = data.get('symbol')
         if symbol:
@@ -438,7 +486,7 @@ class ExecutionEngine:
             if tick is None: raise BrokerRoutingError('AI-assisted execution requires fresh normalized market data')
             spread = float(tick.ask - tick.bid) if tick.bid is not None and tick.ask is not None else 0
             ctx = {'market_data': {'close': float(tick.quote), 'open': float(tick.quote), 'high': float(tick.quote), 'low': float(tick.quote), 'spread': spread}}
-            analysis = AIEngine().analyze(symbol, routing.get('timeframe', 'M1'), ctx)
+            analysis = AIEngine().analyze(symbol, routing.get('timeframe', 'M1'), ctx, user=user)
             recommendation = analysis['recommendation']
             minimum_confidence = float(routing.get('minimum_ai_confidence', 65))
             if recommendation.confidence < minimum_confidence or recommendation.recommendation == 'WAIT': raise BrokerRoutingError(f'AI gate blocked the order: {recommendation.recommendation} at {recommendation.confidence:.1f}% confidence')
@@ -447,6 +495,7 @@ class ExecutionEngine:
             if direction in {'SELL', 'PUT', 'FALL'} and recommendation.recommendation != 'SELL': raise BrokerRoutingError('AI gate rejected a SELL/PUT order')
             routing['ai_decision'] = {'recommendation': recommendation.recommendation, 'confidence': recommendation.confidence, 'prediction': analysis['prediction'].prediction}
             routing['ai_consensus'] = (analysis['prediction'].payload or {}).get('consensus', {})
+            routing['prediction_id'] = analysis['prediction'].pk
             data['routing_context'] = routing
 
         routing['account_type'] = verified_environment

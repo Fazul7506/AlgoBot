@@ -27,12 +27,16 @@
     broker: account?.broker?.name || account?.broker_name || 'Broker',
     id: account?.broker_account_id || account?.account_id || account?.id || '',
     type: accountType(account),
-    currency: 'USD',
+    currency: String(account?.currency || account?.credentials?.currency || '').trim().toUpperCase(),
     balance: account?.balance
   });
-  const formatBalance = label => window.AlgoBotMoney?.format
-    ? window.AlgoBotMoney.format(label.balance)
-    : '$' + (Number.isFinite(Number(label.balance)) ? Number(label.balance) : 0).toFixed(2);
+  const formatBalance = label => {
+    if (label.balance == null || label.balance === '') return 'Balance unavailable';
+    if (window.AlgoBotMoney?.format) return window.AlgoBotMoney.format(label.balance, label.currency);
+    const amount = Number(label.balance);
+    if (!Number.isFinite(amount)) return 'Balance unavailable';
+    return (label.currency ? label.currency + ' ' : '') + amount.toFixed(2);
+  };
 
   function closeMenus(except) {
     document.querySelectorAll('[data-topbar-account-menu],[data-notification-menu],[data-profile-menu]').forEach(menu => {
@@ -62,30 +66,36 @@
     const meta = $('[data-topbar-account-meta]', control);
     const identity = $('[data-topbar-account-brand]', control);
     const options = $('[data-topbar-account-options]', control);
-    if (!current) {
-      if (name) name.textContent = 'No active account';
-      if (meta) meta.textContent = 'Connect a broker to continue';
-      if (identity) identity.innerHTML = '';
-      if (options) options.innerHTML = '<span class="topbar-menu-empty">No active broker account is selected.</span>';
-      return;
-    }
-    const currentLabel = accountLabel(current);
-    if (name) name.textContent = currentLabel.broker + (currentLabel.id ? ' · ' + currentLabel.id : '');
-    if (meta) meta.textContent = [currentLabel.type, current?.branding?.country_name || current?.branding?.country_code || current?.deriv_identity?.country_name || current?.deriv_identity?.country_code || '', currentLabel.currency, formatBalance(currentLabel)].filter(Boolean).join(' · ');
-    if (identity) identity.innerHTML = accountIdentity(current);
-
     const accounts = accountContext()?.getAccounts?.() || window.AlgoBotBrokerAccounts || [];
+    const eligible = accounts.filter(account => account?.id);
+    if (current) {
+      const currentLabel = accountLabel(current);
+      if (name) name.textContent = currentLabel.broker + (currentLabel.id ? ' · ' + currentLabel.id : '');
+      if (meta) meta.textContent = [
+        currentLabel.type,
+        current?.branding?.country_name || current?.branding?.country_code || current?.deriv_identity?.country_name || current?.deriv_identity?.country_code || '',
+        currentLabel.currency,
+        current.is_connected === true ? 'Connected' : (current.connection_eligible === true ? 'Ready' : 'Connection needs attention'),
+        formatBalance(currentLabel)
+      ].filter(Boolean).join(' · ');
+      if (identity) identity.innerHTML = accountIdentity(current);
+    } else {
+      if (name) name.textContent = eligible.length ? 'Select Deriv account' : 'No active account';
+      if (meta) meta.textContent = eligible.length
+        ? 'Connected account available · select to activate'
+        : 'Connect Deriv to continue';
+      if (identity) identity.innerHTML = '';
+    }
     if (options) {
-      const eligible = accounts.filter(account => account?.id);
       options.innerHTML = eligible.length ? eligible.map(account => {
         const label = accountLabel(account);
-        const active = String(account.id) === String(current.id);
+        const active = Boolean(current && String(account.id) === String(current.id));
         return '<button type="button" role="option" aria-selected="' + active + '" data-topbar-select-account="' + safe(account.id) + '"' + (active ? ' disabled' : '') + '>' +
           accountIdentity(account) +
           '<span class="topbar-account-option-copy"><strong>' + safe(label.broker + (label.id ? ' · ' + label.id : '')) +
-          '</strong><small>' + safe([label.type, account?.branding?.country_code || account?.deriv_identity?.country_code || '', label.currency, formatBalance(label)].filter(Boolean).join(' · ')) +
-          '</small></span><span class="topbar-account-option-status">' + (active ? 'Selected' : 'Switch') + '</span></button>';
-      }).join('') : '<span class="topbar-menu-empty">No broker accounts are available.</span>';
+          '</strong><small>' + safe([label.type, account?.branding?.country_code || account?.deriv_identity?.country_code || '', label.currency, account.connection_eligible === true ? 'Ready' : (account.is_connected === true ? 'Degraded' : 'Reconnect'), formatBalance(label)].filter(Boolean).join(' · ')) +
+          '</small></span><span class="topbar-account-option-status">' + (active ? 'Selected' : 'Select') + '</span></button>';
+      }).join('') : '<span class="topbar-menu-empty">No connected broker accounts are available. Connect Deriv to continue.</span>';
     }
   }
 

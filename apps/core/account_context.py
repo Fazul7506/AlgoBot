@@ -1,9 +1,10 @@
 """"Authoritative authenticated-user broker account context.
 
 The server-side session is the only active-account authority for browser/API
-requests. Client storage, account-list order, and connected-account fallbacks are
-never interpreted as an active selection. Selection happens only through the
-authenticated account-select action after a verified provider snapshot.
+requests. Client storage and account-list order are never interpreted as an
+active selection. A missing selection is restored only when exactly one
+provider-connected account has a persisted authoritative snapshot; otherwise
+the authenticated account-select action remains required.
 """
 from rest_framework.authentication import SessionAuthentication
 
@@ -35,20 +36,53 @@ def _has_known_environment(account):
 
 
 def _resolve_active_account(user, session=None, broker_type=None):
-    qs = connected_accounts(user)
+    # Selection identity and live connection health are separate state.
+    # Preserve the explicitly selected account while its connection is
+    # degraded so the workspace can show the correct Deriv account and offer
+    # recovery. Execution and live-data paths still require
+    # is_connection_eligible and a fresh authoritative snapshot.
+    selected_id = session.get(SESSION_KEY) if session is not None else None
+    if not selected_id:
+        # Recover a lost browser selection only when there is exactly one
+        # provider-connected account with a persisted authoritative snapshot.
+        # Multiple connected accounts (for example Deriv DEMO and REAL) remain
+        # an explicit user choice; never pick by list order or preference.
+        if session is None:
+            return None
+        candidates = BrokerAccount.objects.filter(
+            user=user,
+            status="active",
+            broker__status="active",
+            connections__status="connected",
+            last_synced_at__isnull=False,
+        ).select_related("broker").distinct()
+        verified_candidates = list(candidates.order_by("id")[:2])
+        if len(verified_candidates) != 1:
+            return None
+        candidate = verified_candidates[0]
+        if broker_type and candidate.broker.broker_type != broker_type:
+            return None
+        if not candidate.is_connection_eligible or not _has_known_environment(candidate):
+            return None
+        session[SESSION_KEY] = candidate.pk
+        if hasattr(session, "modified"):
+            session.modified = True
+        return candidate
+
+    qs = BrokerAccount.objects.filter(
+        user=user,
+        status="active",
+        broker__status="active",
+    ).select_related("broker")
     if broker_type:
         qs = qs.filter(broker__broker_type=broker_type)
 
-    selected_id = session.get(SESSION_KEY) if session is not None else None
-    if not selected_id:
-        return None
-
     selected = qs.filter(pk=selected_id).first()
-    if selected and selected.is_connection_eligible and selected.last_synced_at and _has_known_environment(selected):
+    if selected:
         return selected
 
-    # A stale, disconnected, credential-invalid, or unsynchronized explicit
-    # selection must fail closed. Never silently fall back to another account.
+    # A deleted, disabled, or deactivated account must fail closed. Never
+    # silently fall back to another account.
     session.pop(SESSION_KEY, None)
     if hasattr(session, "modified"):
         session.modified = True
@@ -94,7 +128,11 @@ def browser_session_matches_user(request, user):
 
 
 def get_active_account(user, request=None, broker_type=None):
-    """Resolve the active account from the matching server-side browser session."""
+    """Resolve the selected account from the matching server-side session.
+
+    The selected account may be temporarily disconnected; callers that need
+    live quotes or execution must separately enforce connection eligibility.
+    """
     if request is not None and not browser_session_matches_user(request, user):
         return None
     return _resolve_active_account(user, _session(request), broker_type)

@@ -7,7 +7,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import user_passes_test
 from django.shortcuts import redirect, render
 from django.http import JsonResponse
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_GET, require_POST
 from django.db.models import Avg
 from django.utils import timezone
 from rest_framework import decorators, permissions, response, status, viewsets
@@ -170,8 +170,29 @@ def model_governance(request):
 @decorators.permission_classes([SuperuserOnlyPermission])
 @decorators.authentication_classes([JWTAuthentication, SessionAuthentication])
 def train(request):
+    from .training import normalize_accuracy_floor
+
     try:
-        job = TrainingService().train(mode=request.data.get("mode", "manual"))
+        min_accuracy = normalize_accuracy_floor(request.data.get("min_accuracy", 0.52))
+        round_trip_cost_bps = float(request.data.get("round_trip_cost_bps", 0))
+    except (TypeError, ValueError, OverflowError):
+        return response.Response(
+            {"detail": "Provide an accuracy floor from 50% to 60% and a positive round-trip cost estimate.", "code": "INVALID_TRAINING_PARAMETERS"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if not 0 < round_trip_cost_bps <= 500:
+        return response.Response(
+            {"detail": "Round-trip cost estimate must be greater than zero and no more than 500 basis points.", "code": "INVALID_TRAINING_COST"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    try:
+        job = TrainingService().train(
+            mode=request.data.get("mode", "manual"),
+            symbol=request.data.get("symbol"),
+            timeframe=request.data.get("timeframe", "M1"),
+            min_accuracy=min_accuracy,
+            round_trip_cost_bps=round_trip_cost_bps,
+        )
         if job is not None:
             job.user = request.user
             job.save(update_fields=["user"])
@@ -194,16 +215,24 @@ def ai_training_page(request):
         symbol = str(request.POST.get("symbol") or "").strip()
         timeframe = str(request.POST.get("timeframe") or "M1").strip().upper()
         raw_accuracy = request.POST.get("min_accuracy", "0.52")
+        raw_cost_bps = request.POST.get("round_trip_cost_bps", "0")
+        from .training import normalize_accuracy_floor
         try:
-            min_accuracy = float(raw_accuracy)
-        except (TypeError, ValueError):
+            min_accuracy = normalize_accuracy_floor(raw_accuracy)
+        except (TypeError, ValueError, OverflowError):
             min_accuracy = -1
+        try:
+            round_trip_cost_bps = float(raw_cost_bps)
+        except (TypeError, ValueError):
+            round_trip_cost_bps = -1
         if symbol != "__ALL__" and symbol not in symbols:
             messages.error(request, "Choose an active, tradable instrument from the broker market catalogue.")
         elif timeframe not in timeframe_choices:
             messages.error(request, "Choose a supported training timeframe.")
-        elif not 0.50 <= min_accuracy <= 0.90:
-            messages.error(request, "Minimum validation accuracy must be between 50% and 90%.")
+        elif not 0.50 <= min_accuracy <= 0.60:
+            messages.error(request, "Diagnostic accuracy floor must be between 50% and 60%. Choose a value from the slider.")
+        elif not 0 < round_trip_cost_bps <= 500:
+            messages.error(request, "Provide a positive round-trip cost estimate up to 500 basis points; zero-cost promotion is disabled.")
         else:
             try:
                 from .tasks import run_manual_training
@@ -213,12 +242,12 @@ def ai_training_page(request):
                     user=request.user, status="pending", started_at=now,
                     metrics={
                         "mode": "manual", "symbol": selected_symbol, "timeframe": timeframe,
-                        "min_accuracy": min_accuracy, "symbols_total": 1 if selected_symbol else len(symbols),
+                        "min_accuracy": min_accuracy, "round_trip_cost_bps": round_trip_cost_bps, "cost_assumption_source": "administrator_supplied_estimate", "symbols_total": 1 if selected_symbol else len(symbols),
                         "completed_symbols": 0, "trained": 0, "skipped": 0,
                         "progress_percent": 0, "results": {},
                     },
                 )
-                run_manual_training.delay(job.pk, request.user.pk, selected_symbol, timeframe, min_accuracy)
+                run_manual_training.delay(job.pk, request.user.pk, selected_symbol, timeframe, min_accuracy, round_trip_cost_bps)
                 messages.success(request, "Manual training was queued. Track its live progress and per-instrument results below.")
             except Exception:
                 logger.exception("Manual AI model training dispatch failed", extra={"symbol": symbol, "timeframe": timeframe, "user_id": request.user.pk})
@@ -246,8 +275,11 @@ def ai_training_page(request):
         chart_points.append({"x": round(x, 1), "y": round(y, 1), "accuracy": round(float(model.accuracy) * 100, 1), "name": model.name})
     chart_svg_points = " ".join(f"{point['x']},{point['y']}" for point in chart_points)
     latest_batch_results = (jobs[0].metrics or {}).get("results", {}) if jobs and isinstance((jobs[0].metrics or {}).get("results", {}), dict) else {}
+    from apps.ai_engine.services import ExecutionQualityReviewService
+    execution_quality = ExecutionQualityReviewService().summarize(request.user)
     return render(request, "ai_engine/training.html", {
         "symbols": symbols, "timeframe_choices": timeframe_choices, "models": models, "training_jobs": jobs,
+        "execution_quality": execution_quality,
         "total_models": AIModel.objects.count(),
         "active_models": AIModel.objects.filter(status__in=("active", "champion")).count(),
         "average_accuracy": (round(float(model_stats["average_accuracy"]) * 100, 1) if model_stats["average_accuracy"] is not None else None),
@@ -279,6 +311,69 @@ def ai_training_status(request):
         "current_symbol": metrics.get("current_symbol"),
         "error": metrics.get("error"),
     })
+
+
+@user_passes_test(lambda user: user.is_authenticated and user.is_active and user.is_staff and user.is_superuser, login_url="/login/")
+@require_GET
+def ai_mission_control_snapshot(request):
+    """Return persisted market telemetry and operator-control state."""
+    from .mission_control import build_mission_control_snapshot
+    from apps.risk.models import ExecutionControl
+
+    snapshot = build_mission_control_snapshot(user=request.user)
+    control = ExecutionControl.global_control()
+    snapshot["execution_controls"] = {
+        "shadow_mode": control.shadow_mode,
+        "pause_new_entries": control.pause_new_entries,
+        "emergency_kill_switch": control.emergency_kill_switch,
+        "updated_at": control.updated_at.isoformat(),
+    }
+    return JsonResponse(snapshot)
+
+
+@user_passes_test(lambda user: user.is_authenticated and user.is_active and user.is_staff and user.is_superuser, login_url="/login/")
+@require_POST
+def ai_mission_control_update_controls(request):
+    """Persist operator controls with an immutable audit event; CSRF remains enabled."""
+    import json
+    from django.db import transaction
+    from apps.risk.models import ExecutionControl, ExecutionControlEvent
+
+    allowed = {"shadow_mode", "pause_new_entries", "emergency_kill_switch"}
+    try:
+        payload = json.loads(request.body.decode("utf-8") or "{}")
+    except (UnicodeDecodeError, ValueError):
+        return JsonResponse({"status": "error", "detail": "Invalid JSON payload."}, status=400)
+    if not isinstance(payload, dict):
+        return JsonResponse({"status": "error", "detail": "JSON payload must be an object."}, status=400)
+    changes = payload.get("controls")
+    if not isinstance(changes, dict) or not changes or set(changes) - allowed:
+        return JsonResponse({"status": "error", "detail": "Provide one or more supported execution controls."}, status=400)
+    if any(not isinstance(value, bool) for value in changes.values()):
+        return JsonResponse({"status": "error", "detail": "Execution-control values must be boolean."}, status=400)
+    reason = str(payload.get("reason") or "").strip()[:500]
+    with transaction.atomic():
+        control = ExecutionControl.objects.select_for_update().get_or_create(singleton_key="global")[0]
+        previous = {
+            "shadow_mode": control.shadow_mode,
+            "pause_new_entries": control.pause_new_entries,
+            "emergency_kill_switch": control.emergency_kill_switch,
+        }
+        for key, value in changes.items():
+            setattr(control, key, value)
+        control.updated_by = request.user
+        control.save(update_fields=[*changes.keys(), "updated_by", "updated_at"])
+        current = {
+            "shadow_mode": control.shadow_mode,
+            "pause_new_entries": control.pause_new_entries,
+            "emergency_kill_switch": control.emergency_kill_switch,
+        }
+        if previous != current:
+            ExecutionControlEvent.objects.create(
+                control=control, changed_by=request.user,
+                previous_state=previous, new_state=current, reason=reason,
+            )
+    return JsonResponse({"status": "saved", "controls": current, "updated_at": control.updated_at.isoformat()})
 
 
 def _discover_symbol(request, account=None):

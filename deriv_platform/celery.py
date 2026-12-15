@@ -60,6 +60,23 @@ app.conf.beat_schedule = {
         "schedule": crontab(minute="*/5"),
         "kwargs": {"timeframe": "M1", "horizon_candles": 1, "batch_size": 500},
     },
+    "ai-model-drift-measurement-every-15-minutes": {
+        "task": "apps.ai_engine.tasks.check_model_degradation",
+        "schedule": crontab(minute="*/15"),
+        "kwargs": {"minimum_samples": 30, "batch_size": 2000},
+        "options": {"queue": "celery", "expires": 840},
+    },
+    "ai-champion-challenger-shadow-comparison-every-6-hours": {
+        "task": "apps.ai_engine.tasks.compare_champion_challenger",
+        "schedule": crontab(minute=17, hour="*/6"),
+        "options": {"queue": "celery", "expires": 21000},
+    },
+    "ai-feature-population-drift-every-15-minutes": {
+        "task": "apps.ai_engine.tasks.check_feature_drift",
+        "schedule": crontab(minute="7,22,37,52"),
+        "kwargs": {"minimum_samples": 30, "batch_size": 500},
+        "options": {"queue": "celery", "expires": 840},
+    },
     "telegram-watchdog-every-minute": {
         "task": "apps.notifications.tasks.telegram_watchdog",
         "schedule": crontab(),

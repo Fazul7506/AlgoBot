@@ -1,10 +1,12 @@
 import asyncio, time
 from types import SimpleNamespace
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 from .services import OrderService, OrderValidationService, ExecutionQueueService, PositionService, TradeSynchronizationService
 from .repositories import ExecutionLogRepository
 from . import constants as c
+from .models import Order
 from apps.brokers.services import async_broker_adapter
 from apps.brokers.exceptions import BrokerConnectionError, BrokerOrderError
 from apps.brokers.models import BrokerAccount
@@ -45,6 +47,20 @@ class ExecutionEngine:
         if account is None or account.user_id != user.id: raise PermissionError('The selected broker account does not belong to this user')
         if not account.is_connection_eligible: raise PermissionError('The selected broker account is not connected or its credentials are not usable')
         return account
+
+    @staticmethod
+    def _assert_ai_execution_environment(account, execution_mode):
+        if execution_mode != "strategy_auto":
+            return
+        environment = str(getattr(account, "account_type", "") or "").strip().lower()
+        if environment == "demo":
+            return
+        if environment == "real" and bool(getattr(settings, "ALLOW_AI_LIVE_TRADING", False)):
+            return
+        raise PermissionError(
+            "AI-assisted autonomous execution is restricted to a verified demo account. "
+            "Live AI execution requires explicit ALLOW_AI_LIVE_TRADING approval after paper validation."
+        )
 
     @staticmethod
     async def _assert_authoritative_account_async(user, account):
@@ -97,8 +113,12 @@ class ExecutionEngine:
         authoritative before an order can enter the execution queue.
         """
         from apps.ai_engine.services import PredictionService, RecommendationService, ConsensusDecisionGate
-        account = self._assert_authoritative_account(user, data.get('broker_account')); context = context if context else self._ai_market_context(account, symbol, timeframe)
-        prediction = PredictionService().predict(symbol, timeframe, context); recommendation = RecommendationService().recommend(symbol, prediction)
+        account = self._assert_authoritative_account(user, data.get('broker_account'))
+        self._assert_ai_execution_environment(account, "strategy_auto")
+        if not str(data.get("client_request_id") or "").strip():
+            raise ValueError("Strategy-autonomous orders require a stable client_request_id idempotency key.")
+        context = context if context else self._ai_market_context(account, symbol, timeframe)
+        prediction = PredictionService().predict(symbol, timeframe, context, user=user); recommendation = RecommendationService().recommend(symbol, prediction, user=user)
         intended = data.get('direction'); approved, reason = ConsensusDecisionGate().validate(prediction, intended)
         if not approved: raise PermissionError(reason)
         consensus = prediction.payload.get('consensus', {}) if prediction.payload else {}; direction = str(consensus.get('decision', prediction.prediction)).lower()
@@ -114,19 +134,43 @@ class ExecutionEngine:
     def cancel_order(self, order): return OrderService().cancel(order)
     def modify_order(self, order, **changes): return OrderService().modify(order, **changes)
 
+    @staticmethod
+    def _claim_for_submission(order_id):
+        """Atomically move one validated order across the broker-submit boundary."""
+        with transaction.atomic():
+            locked = Order.objects.select_for_update().get(pk=order_id)
+            if locked.status in {c.ORDER_STATUS_ACCEPTED, c.ORDER_STATUS_EXECUTED}:
+                return locked, False
+            context = locked.validation_context if isinstance(locked.validation_context, dict) else {}
+            if locked.status == c.ORDER_STATUS_SENT or context.get("reconciliation_required"):
+                raise BrokerConnectionError(
+                    "This order may already have reached the broker; reconcile its authoritative state before any retry."
+                )
+            if locked.status not in {c.ORDER_STATUS_VALIDATED, c.ORDER_STATUS_QUEUED}:
+                raise PermissionError(f"Order in {locked.status} state is not eligible for broker submission")
+            locked.status = c.ORDER_STATUS_SENT
+            locked.submitted_at = timezone.now()
+            locked.save(update_fields=["status", "submitted_at", "updated_at"])
+            return locked, True
+
     async def execute(self, order):
         if order.status in {c.ORDER_STATUS_ACCEPTED, c.ORDER_STATUS_EXECUTED}: return order
         if order.status in {c.ORDER_STATUS_CANCELLED, c.ORDER_STATUS_FAILED}: raise PermissionError(f'Cannot execute order in {order.status} state')
+        if order.status == c.ORDER_STATUS_SENT or (order.validation_context or {}).get("reconciliation_required"):
+            raise BrokerConnectionError("This order is awaiting broker reconciliation and cannot be submitted again.")
         account = await asyncio.to_thread(BrokerAccount.objects.select_related('broker').get, pk=order.broker_account_id, user_id=order.user_id)
         await self._assert_authoritative_account_async(order.user, account)
         validation = getattr(order, 'validation_context', {}) or {}; consensus = validation.get('ai_consensus') or {}
+        self._assert_ai_execution_environment(account, validation.get('execution_mode'))
         if validation.get('execution_mode') == 'strategy_auto':
             decision = str(consensus.get('decision', '')).lower(); confidence = float(consensus.get('confidence', 0) or 0)
             if decision not in {'buy','sell'} or decision != str(order.direction).lower() or confidence < 65.0 or int(consensus.get('models_used', 0) or 0) < 1: raise PermissionError('Strategy ensemble consensus validation failed at execution boundary')
         from apps.risk.engine import RiskEngine
         RiskEngine().approve_or_raise(order, validation.get('risk_context') or validation)
-        start=time.perf_counter(); order.status=c.ORDER_STATUS_SENT; order.submitted_at=timezone.now()
-        await asyncio.to_thread(order.save, update_fields=['status','submitted_at','updated_at'])
+        order, claimed = await asyncio.to_thread(self._claim_for_submission, order.pk)
+        if not claimed:
+            return order
+        start = time.perf_counter()
         adapter=await async_broker_adapter(account)
         broker_order=SimpleNamespace(symbol=order.symbol,stake=order.stake,quantity=order.stake,direction=order.direction,order_type=order.order_type,price=order.price,contract_type=getattr(order,'contract_type',None),routing_context=validation)
         response = await adapter.place_order(broker_order)

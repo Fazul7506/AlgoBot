@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 import logging
+import math
 from typing import Any
 
 from django.utils import timezone
@@ -18,6 +19,50 @@ from apps.market_data.research_data import ResearchDataService
 
 
 logger = logging.getLogger(__name__)
+
+
+def clean_candle_rows(rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Validate broker OHLCV structure and unique chronological timestamps.
+
+    This deliberately does not interpolate gaps or discard structurally valid
+    extreme moves: synthetic-market spikes can be genuine broker observations.
+    """
+    cleaned: list[dict[str, Any]] = []
+    invalid = 0
+    duplicates = 0
+    previous_epoch = None
+    for row in rows:
+        try:
+            values = {name: float(row[name]) for name in ("open", "high", "low", "close")}
+            epoch = int(row["epoch"])
+            volume_raw = row.get("volume")
+            volume = None if volume_raw is None else float(volume_raw)
+            if not all(math.isfinite(value) for value in values.values()):
+                raise ValueError("non_finite_ohlc")
+            if any(value <= 0 for value in values.values()):
+                raise ValueError("non_positive_ohlc")
+            if values["high"] < max(values["open"], values["close"], values["low"]):
+                raise ValueError("invalid_high")
+            if values["low"] > min(values["open"], values["close"], values["high"]):
+                raise ValueError("invalid_low")
+            if volume is not None and (not math.isfinite(volume) or volume < 0):
+                raise ValueError("invalid_volume")
+            if epoch < 0:
+                raise ValueError("invalid_epoch")
+        except (KeyError, TypeError, ValueError, OverflowError):
+            invalid += 1
+            continue
+        if previous_epoch is not None and epoch <= previous_epoch:
+            if epoch == previous_epoch:
+                duplicates += 1
+            else:
+                invalid += 1
+            continue
+        cleaned.append({**row, **values, "volume": volume, "epoch": epoch})
+        previous_epoch = epoch
+    return cleaned, {"invalid_rows_discarded": invalid, "duplicate_timestamps_discarded": duplicates}
+
+
 
 
 class AIDataPipeline:
@@ -99,7 +144,16 @@ class AIDataPipeline:
 
     def dataset(self, symbol, timeframe="M1", limit=5000):
         """Return chronologically ordered persisted OHLCV rows for model construction."""
-        return self.research_data.candles(symbol, timeframe, limit=limit)
+        canonical = normalize_timeframe(timeframe)
+        raw = self.research_data.candles(symbol, canonical, limit=limit)
+        cleaned, quality = clean_candle_rows(raw)
+        self.last_dataset_quality = quality
+        if quality["invalid_rows_discarded"] or quality["duplicate_timestamps_discarded"]:
+            logger.warning(
+                "ai_training_candle_quality_filter",
+                extra={"symbol": symbol, "timeframe": canonical, **quality},
+            )
+        return cleaned
 
     def dataset_metadata(self, symbol, timeframe="M1") -> dict[str, Any]:
         """Return provenance identifying the canonical persisted research source."""

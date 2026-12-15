@@ -19,48 +19,78 @@ def _clip_probability(value:Any)->float:
 class EnsemblePredictor:
     """Run only models compatible with the current feature contract."""
     def __init__(self,symbol:str,timeframe:str,weights:dict[str,float]|None=None):
-        self.symbol=symbol; self.timeframe={"M1":"1m","M2":"2m","M5":"5m","M10":"10m","M15":"15m","M30":"30m","H1":"1h","H4":"4h","D1":"1d"}.get(str(timeframe).upper(),str(timeframe).lower()); self.models={}; self.weights=dict(DEFAULT_WEIGHTS)
+        self.symbol=symbol; self.timeframe={"M1":"1m","M2":"2m","M5":"5m","M10":"10m","M15":"15m","M30":"30m","H1":"1h","H4":"4h","D1":"1d"}.get(str(timeframe).upper(),str(timeframe).lower()); self.models={}; self.head_models={}; self.weights=dict(DEFAULT_WEIGHTS)
         if weights: self.weights.update({k:max(0.0,float(v)) for k,v in weights.items()})
         self._load_models()
     def _load_models(self)->None:
-        """Load only the database-designated champion artifact for this symbol.
-
-        Older implementations globbed every algorithm file in AI_MODEL_DIR,
-        which allowed stale challengers from previous training runs to vote
-        alongside the current champion. The registry is the source of truth.
-        """
+        """Load the primary champion and any independently trained target heads."""
         try:
             from .models import AIModel
+            import joblib
+
             registry_name = f"{self.symbol}-{self.timeframe}-"
             champion = AIModel.objects.filter(
-                name__startswith=registry_name, status="champion"
+                name__startswith=registry_name,
+                status="champion",
+                metadata__target_head__isnull=True,
             ).order_by("-created_at").first()
-            if champion is None:
-                return
-            artifact = str((champion.metadata or {}).get("artifact") or "")
-            if not artifact:
-                logger.warning("Champion AI artifact reference is missing for %s/%s", self.symbol, self.timeframe)
-                return
-            import joblib
-            # Training persists canonical short identifiers; accept legacy aliases too.
-            key = {
-                "rf": "rf", "random_forest": "rf",
-                "xgb": "xgb", "xgboost": "xgb",
-                "lgb": "lgb", "lightgbm": "lgb",
-            }.get(str(champion.algorithm).lower())
-            if key is None:
-                logger.warning("Unsupported champion algorithm %s", champion.algorithm)
-                return
-            verified_path = download_verified_artifact(artifact, MODEL_FEATURE_NAMES)
-            try:
-                model = joblib.load(verified_path)
-            finally:
+            if champion is not None:
+                artifact = str((champion.metadata or {}).get("artifact") or "")
+                key = {
+                    "rf": "rf", "random_forest": "rf",
+                    "xgb": "xgb", "xgboost": "xgb",
+                    "lgb": "lgb", "lightgbm": "lgb",
+                }.get(str(champion.algorithm).lower())
+                if artifact and key:
+                    verified_path = download_verified_artifact(artifact, MODEL_FEATURE_NAMES)
+                    try:
+                        model = joblib.load(verified_path)
+                    finally:
+                        try:
+                            os.unlink(verified_path)
+                        except OSError:
+                            pass
+                    self._validate_input(model, np.zeros((1, len(MODEL_FEATURE_NAMES)), dtype=float))
+                    self.models[key] = model
+                elif not artifact:
+                    logger.warning("Champion AI artifact reference is missing for %s/%s", self.symbol, self.timeframe)
+                else:
+                    logger.warning("Unsupported champion algorithm %s", champion.algorithm)
+
+            # These models have different labels and independent calibration.
+            # They are not blended into the trade-consensus classifier.
+            head_names = (
+                "next_tick_direction",
+                "next_candle_direction",
+                "short_horizon_reversal_probability",
+            )
+            for head_model in AIModel.objects.filter(
+                name__startswith=registry_name,
+                status="champion",
+                metadata__target_head__in=head_names,
+            ).order_by("-created_at"):
+                head = str((head_model.metadata or {}).get("target_head") or "")
+                if head in self.head_models:
+                    continue
+                artifact = str((head_model.metadata or {}).get("artifact") or "")
+                if not artifact:
+                    continue
                 try:
-                    os.unlink(verified_path)
-                except OSError:
-                    pass
-            self._validate_input(model, np.zeros((1, len(MODEL_FEATURE_NAMES)), dtype=float))
-            self.models[key] = model
+                    verified_path = download_verified_artifact(artifact, MODEL_FEATURE_NAMES)
+                    try:
+                        model = joblib.load(verified_path)
+                    finally:
+                        try:
+                            os.unlink(verified_path)
+                        except OSError:
+                            pass
+                    self._validate_input(model, np.zeros((1, len(MODEL_FEATURE_NAMES)), dtype=float))
+                    self.head_models[head] = model
+                except Exception:
+                    logger.warning(
+                        "Failed to load AI prediction head %s for %s/%s",
+                        head, self.symbol, self.timeframe, exc_info=True,
+                    )
         except Exception:
             logger.warning("Failed to load registered champion %s/%s", self.symbol, self.timeframe, exc_info=True)
     @staticmethod
@@ -101,4 +131,26 @@ class EnsemblePredictor:
         if abs(probability-.5)<avoid_band or confidence<min_confidence: decision="AVOID"
         return {"decision":decision,"direction":direction,"probability":round(probability,4),"confidence":round(confidence,4),"agreement":round(agreement,4),"std_dev":round(std,4),"models_used":len(usable),"model_types":[p["model"] for p in usable],"model_outputs":usable}
     def predict(self,X:np.ndarray)->dict[str,Any]:
-        return self.consensus(self._run_models(np.asarray(X,dtype=float)),avoid_band=float(os.environ.get("AI_ENSEMBLE_AVOID_BAND","0.10")),min_confidence=float(os.environ.get("AI_ENSEMBLE_MIN_CONFIDENCE","0.65")))
+        vector = np.asarray(X, dtype=float)
+        result = self.consensus(
+            self._run_models(vector),
+            avoid_band=float(os.environ.get("AI_ENSEMBLE_AVOID_BAND", "0.10")),
+            min_confidence=float(os.environ.get("AI_ENSEMBLE_MIN_CONFIDENCE", "0.65")),
+        )
+        heads = {}
+        for head, model in self.head_models.items():
+            try:
+                probability = self._predict_one("rf", model, vector)
+                if not np.isfinite(probability) or not 0.0 <= probability <= 1.0:
+                    continue
+                heads[head] = {
+                    "probability": round(float(probability), 6),
+                    "direction": ("UP" if probability > 0.5 else "DOWN" if probability < 0.5 else "FLAT") if head != "short_horizon_reversal_probability" else None,
+                    "model_type": "independent_calibrated_random_forest",
+                    "advisory_only": True,
+                }
+            except Exception:
+                logger.warning("AI prediction head inference failed for %s/%s/%s", self.symbol, self.timeframe, head, exc_info=True)
+        result["prediction_heads"] = heads
+        result["prediction_heads_available"] = sorted(heads)
+        return result

@@ -172,3 +172,38 @@ class OrderBookSnapshot(models.Model):
     class Meta:
         ordering = ["-observed_at"]
         indexes = [models.Index(fields=["symbol", "-observed_at"], name="ai_orderbook_sym_time_idx")]
+
+
+class SignalDecisionEvent(models.Model):
+    """Append-only, correlated audit tape for signals through broker outcomes.
+
+    External domain identifiers are retained as strings to avoid introducing
+    cross-app migration cycles; the canonical domain tables remain authoritative.
+    """
+    correlation_id = models.CharField(max_length=80, db_index=True)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="ai_signal_decision_events",
+    )
+    prediction = models.ForeignKey(
+        Prediction, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="decision_events",
+    )
+    event_type = models.CharField(max_length=48, db_index=True)
+    decision = models.CharField(max_length=24, blank=True)
+    status = models.CharField(max_length=32, db_index=True)
+    reason = models.TextField(blank=True)
+    execution_order_id = models.CharField(max_length=80, blank=True, db_index=True)
+    broker_order_id = models.CharField(max_length=120, blank=True, db_index=True)
+    risk_assessment_id = models.CharField(max_length=80, blank=True)
+    broker_report_id = models.CharField(max_length=80, blank=True)
+    broker_latency_ms = models.FloatField(null=True, blank=True)
+    payload = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        indexes = [
+            models.Index(fields=["correlation_id", "created_at"], name="ai_sig_tape_corr_time_idx"),
+            models.Index(fields=["user", "created_at"], name="ai_sig_tape_user_time_idx"),
+        ]

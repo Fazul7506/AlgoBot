@@ -18,7 +18,7 @@ class OrderRepository:
 
 class ExecutionLogRepository:
     def log(self, order, event, status, message='', latency=None, broker_response=None):
-        return ExecutionLog.objects.create(
+        log_entry = ExecutionLog.objects.create(
             order=order,
             event=event,
             status=status,
@@ -26,6 +26,16 @@ class ExecutionLogRepository:
             latency=latency,
             broker_response=broker_response or {},
         )
+        try:
+            from apps.ai_engine.decision_tape import record_order_event
+            record_order_event(
+                order, "execution_lifecycle", status, message,
+                payload={"execution_log_id": log_entry.pk, "event": event,
+                         "latency_ms": latency},
+            )
+        except Exception:
+            logger.exception("signal decision tape execution event persistence failed", extra={"order_id": order.pk, "event": event})
+        return log_entry
 
     async def alog(self, order, event, status, message='', latency=None, broker_response=None):
         """Async-safe execution log persistence for the async execution boundary."""
