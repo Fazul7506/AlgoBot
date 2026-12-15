@@ -58,7 +58,7 @@ def record_order_event(order, event_type, status, reason="", *, risk_assessment=
         user=getattr(order, "user", None), prediction=prediction,
         decision=str(getattr(order, "direction", "") or ""), reason=reason,
         execution_order_id="" if is_broker_order else str(order.pk),
-        broker_order_id=str(getattr(order, "broker_order_id", "") or order.pk) if is_broker_order else "",
+        broker_order_id=str(getattr(order, "broker_order_id", "") or "") if is_broker_order else "",
         risk_assessment_id=str(getattr(risk_assessment, "pk", "") or ""),
         payload=payload or {"symbol": getattr(order, "symbol", "")},
     )

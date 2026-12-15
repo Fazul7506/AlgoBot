@@ -128,7 +128,20 @@ class StrategyService:
 
 
 class StrategyExecutionService:
-    def _auto_execute_if_allowed(self, config, result):
+    @staticmethod
+    def _strategy_client_request_id(config, signal, market_data):
+        """Stable per-configuration/per-market-event idempotency key."""
+        source = market_data if isinstance(market_data, dict) else {}
+        epoch = source.get("epoch")
+        try:
+            epoch = int(epoch)
+        except (TypeError, ValueError, OverflowError):
+            return ""
+        if epoch <= 0 or not getattr(config, "pk", None):
+            return ""
+        return f"strategy-{config.pk}-{epoch}-{str(signal).lower()}"[:80]
+
+    def _auto_execute_if_allowed(self, config, result, market_data=None):
         """Execute only a strategy-produced trade signal; never a manual terminal order."""
         if not (config.enabled and config.is_active and config.strategy.enabled): return None
         if (result.get('criteria') or {}).get('passed', True) is not True: return None
@@ -147,9 +160,12 @@ class StrategyExecutionService:
             allowed_live, used_live, limit_live = check_live_order(config.user)
             if not allowed_live: return {'status': 'blocked', 'reason': 'LIVE_ORDER_LIMIT_REACHED', 'used': used_live, 'limit': limit_live}
             if not bool(getattr(__import__('django.conf', fromlist=['settings']).settings, 'ALLOW_LIVE_TRADING', False)): return {'status': 'blocked', 'reason': 'LIVE_TRADING_DISABLED'}
+        client_request_id = self._strategy_client_request_id(config, signal, market_data)
+        if not client_request_id:
+            return {'status': 'blocked', 'reason': 'STRATEGY_MARKET_EVENT_IDEMPOTENCY_KEY_UNAVAILABLE'}
         try:
             from apps.execution.engine import ExecutionEngine
-            order = ExecutionEngine().place_consensus_order(config.user, symbol=config.symbol, timeframe=config.timeframe, context=None, risk_context=(parameters.get('risk') or {}), broker_account=account, direction=signal.lower(), order_type=str(parameters.get('order_type') or 'market'), contract_type=str(parameters.get('contract_type') or ''), stake=stake, strategy=config.strategy.slug, validation_context={'trigger': 'strategy_scheduler', 'execution_mode': 'strategy_auto', 'strategy_configuration_id': config.id, 'criteria': result.get('criteria') or {}})
+            order = ExecutionEngine().place_consensus_order(config.user, symbol=config.symbol, timeframe=config.timeframe, context=None, risk_context=(parameters.get('risk') or {}), broker_account=account, direction=signal.lower(), order_type=str(parameters.get('order_type') or 'market'), contract_type=str(parameters.get('contract_type') or ''), stake=stake, strategy=config.strategy.slug, client_request_id=client_request_id, validation_context={'trigger': 'strategy_scheduler', 'execution_mode': 'strategy_auto', 'strategy_configuration_id': config.id, 'criteria': result.get('criteria') or {}})
             return {'status': 'queued', 'order_id': order.id, 'execution_mode': 'strategy_auto'}
         except Exception as exc:
             log.exception('Strategy autonomous order was blocked', extra={'strategy': config.strategy.slug, 'configuration_id': config.id}); return {'status': 'blocked', 'reason': str(exc)}
@@ -183,7 +199,7 @@ class StrategyExecutionService:
             result['ai_enabled'] = ai_enabled; result['ai_consensus'] = ai_consensus
             if ai_error: result['ai_error'] = ai_error
             if not criteria_passed: result['signal'] = None; result['confidence'] = None; result['ai_blocked_by_criteria'] = True
-            auto_execution = self._auto_execute_if_allowed(config, result)
+            auto_execution = self._auto_execute_if_allowed(config, result, market_data)
             if auto_execution: result['auto_execution'] = auto_execution
             safe_result = json.loads(json.dumps(result, cls=DjangoJSONEncoder))
             execution.signal = result.get('signal'); execution.confidence = result.get('confidence'); execution.status = 'completed'; execution.completed_at = timezone.now(); execution.latency_ms = (time.perf_counter() - start) * 1000; execution.context = safe_result; execution.save()
