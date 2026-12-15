@@ -114,7 +114,7 @@ class ExecutionEngine:
         account = self._assert_authoritative_account(user, data.get('broker_account'))
         self._assert_ai_execution_environment(account, "strategy_auto")
         context = context if context else self._ai_market_context(account, symbol, timeframe)
-        prediction = PredictionService().predict(symbol, timeframe, context); recommendation = RecommendationService().recommend(symbol, prediction)
+        prediction = PredictionService().predict(symbol, timeframe, context, user=user); recommendation = RecommendationService().recommend(symbol, prediction, user=user)
         intended = data.get('direction'); approved, reason = ConsensusDecisionGate().validate(prediction, intended)
         if not approved: raise PermissionError(reason)
         consensus = prediction.payload.get('consensus', {}) if prediction.payload else {}; direction = str(consensus.get('decision', prediction.prediction)).lower()

@@ -218,6 +218,7 @@ class MarketModelTrainer:
             previous = AIModel.objects.filter(
                 name__startswith=f"{symbol}-{timeframe}-",
                 status="champion",
+                metadata__target_head__isnull=True,
             ).exclude(pk=ai_model.pk).order_by("-created_at").first()
             previous_score = (
                 float((previous.metadata or {}).get("validation", {}).get("promotion_score", float("-inf")))
@@ -225,7 +226,7 @@ class MarketModelTrainer:
             )
             promoted = previous is None or best_score > previous_score
             if promoted:
-                AIModel.objects.filter(name__startswith=f"{symbol}-{timeframe}-", status="champion").update(status="active")
+                AIModel.objects.filter(name__startswith=f"{symbol}-{timeframe}-", status="champion", metadata__target_head__isnull=True).update(status="active")
                 ai_model.status = "champion"
                 ai_model.save(update_fields=["status"])
             else:
@@ -238,7 +239,134 @@ class MarketModelTrainer:
             job.duration = (job.completed_at - job.started_at).total_seconds()
             job.metrics = {"symbol": symbol, "timeframe": timeframe, "algorithm": best_algorithm, "promoted": promoted, **metrics, "dataset": dataset.metadata}
             job.save(update_fields=["model", "status", "completed_at", "duration", "metrics"])
+        try:
+            head_results = self._train_prediction_heads(symbol, timeframe, dataset)
+        except Exception as exc:
+            logger.exception("Independent prediction-head training failed", extra={"symbol": symbol, "timeframe": timeframe})
+            head_results = {"status": "failed", "reason": str(exc)}
+        job.metrics = {**(job.metrics or {}), "prediction_heads": head_results}
+        job.save(update_fields=["metrics"])
         return job.metrics
+
+    def _train_prediction_heads(self, symbol: str, timeframe: str, dataset) -> dict[str, Any]:
+        """Train three independent, separately validated probability heads.
+
+        Auxiliary heads are advisory telemetry only. They do not vote in the
+        triple-barrier execution consensus and cannot authorize an order.
+        """
+        from sklearn.ensemble import RandomForestClassifier
+        from sklearn.linear_model import LogisticRegression
+        from sklearn.metrics import accuracy_score, balanced_accuracy_score, brier_score_loss, log_loss
+        from .artifact_storage import upload_model_artifacts
+        from .models import AIModel, ModelVersion
+
+        targets = {
+            "next_tick_direction": dataset.next_tick_y,
+            "next_candle_direction": dataset.next_candle_y,
+            "short_horizon_reversal_probability": dataset.reversal_y,
+        }
+        results = {}
+        for head, raw_target in targets.items():
+            if raw_target is None:
+                results[head] = {"status": "unavailable", "reason": "target_dataset_missing"}
+                continue
+            target = np.asarray(raw_target, dtype=np.float64)
+            valid = np.isfinite(target) & np.isin(target, [0.0, 1.0])
+            source_features = dataset.head_X if dataset.head_X is not None else dataset.X
+            X_head = np.asarray(source_features[valid], dtype=np.float64)
+            y_head = target[valid].astype(np.int8)
+            if len(y_head) < 250 or len(np.unique(y_head)) != 2:
+                results[head] = {"status": "insufficient_data", "samples": int(len(y_head)), "classes": int(len(np.unique(y_head)))}
+                continue
+            # Strict chronological train/calibration/holdout partitions with
+            # a five-event purge at each boundary to reduce label overlap.
+            n = len(y_head)
+            train_end = int(n * 0.60)
+            calibration_start = train_end + 5
+            calibration_end = int(n * 0.80)
+            validation_start = calibration_end + 5
+            if calibration_end - calibration_start < 30 or n - validation_start < 30:
+                results[head] = {"status": "insufficient_data", "samples": int(n), "reason": "purged_partitions_too_small"}
+                continue
+            X_train, y_train = X_head[:train_end], y_head[:train_end]
+            X_cal, y_cal = X_head[calibration_start:calibration_end], y_head[calibration_start:calibration_end]
+            X_val, y_val = X_head[validation_start:], y_head[validation_start:]
+            if any(len(np.unique(values)) != 2 for values in (y_train, y_cal, y_val)):
+                results[head] = {"status": "insufficient_data", "samples": int(n), "reason": "class_missing_in_chronological_partition"}
+                continue
+            estimator = RandomForestClassifier(
+                n_estimators=250, max_depth=9, min_samples_leaf=4,
+                random_state=42, n_jobs=1, class_weight="balanced_subsample",
+            )
+            estimator.fit(X_train, y_train)
+            raw_cal = estimator.predict_proba(X_cal)[:, 1]
+            calibrator = LogisticRegression(solver="lbfgs", random_state=42)
+            calibrator.fit(raw_cal.reshape(-1, 1), y_cal)
+            calibrated = calibrator.predict_proba(estimator.predict_proba(X_val)[:, 1].reshape(-1, 1))[:, 1]
+            if not np.all(np.isfinite(calibrated)):
+                results[head] = {"status": "failed", "reason": "non_finite_probability_output"}
+                continue
+            metrics = {
+                "accuracy": float(accuracy_score(y_val, calibrated >= 0.5)),
+                "balanced_accuracy": float(balanced_accuracy_score(y_val, calibrated >= 0.5)),
+                "brier_score": float(brier_score_loss(y_val, calibrated)),
+                "log_loss": float(log_loss(y_val, np.column_stack((1 - calibrated, calibrated)), labels=[0, 1])),
+                "baseline_brier_score": float(brier_score_loss(y_val, np.full(len(y_val), float(np.mean(y_train))))),
+                "validation_samples": int(len(y_val)),
+                "training_samples": int(len(y_train)),
+                "calibration_samples": int(len(y_cal)),
+            }
+            if not all(np.isfinite(value) for value in metrics.values() if isinstance(value, float)):
+                results[head] = {"status": "failed", "reason": "non_finite_validation_metrics"}
+                continue
+            model_dir = Path(tempfile.mkdtemp(prefix="algobot-head-training-"))
+            try:
+                wrapped = CalibratedProbabilityModel(estimator, calibrator)
+                version = timezone.now().strftime("%Y%m%d%H%M%S%f")
+                artifact_path = model_dir / f"{symbol}_{timeframe}_{head}_{version}.pkl"
+                _atomic_dump(wrapped, artifact_path)
+                metadata = {
+                    "target_head": head,
+                    "features": list(FEATURES),
+                    "feature_schema": schema_document(FEATURES),
+                    "validation": metrics,
+                    "dataset": {**dataset.metadata, "target_head": head, "label_samples": int(len(y_head))},
+                    "training_target": head,
+                    "probability_calibration": "chronological_platt_scaling_with_purged_holdout",
+                    "execution_eligible": False,
+                    "selection": "per_head_champion_by_lower_chronological_brier_score",
+                }
+                stored = upload_model_artifacts(artifact_path, metadata, f"{symbol}_{timeframe}_{head}_{version}")
+                previous = AIModel.objects.filter(
+                    name__startswith=f"{symbol}-{timeframe}-{head}-", status="champion"
+                ).order_by("-created_at").first()
+                previous_brier = float(((previous.metadata or {}).get("validation") or {}).get("brier_score", float("inf"))) if previous else float("inf")
+                promoted = (
+                    metrics["brier_score"] < previous_brier
+                    and metrics["brier_score"] < metrics["baseline_brier_score"]
+                )
+                if promoted and previous is not None:
+                    previous.status = "active"
+                    previous.save(update_fields=["status"])
+                model = AIModel.objects.create(
+                    name=f"{symbol}-{timeframe}-{head}-rf", version=version,
+                    algorithm="rf", framework="scikit-learn",
+                    status="champion" if promoted else "active",
+                    accuracy=metrics["accuracy"], precision=0, recall=0,
+                    f1_score=0, auc=0, metadata={**metadata, **stored},
+                )
+                ModelVersion.objects.create(
+                    model=model, version=version,
+                    training_dataset=f"market_data:{symbol}:{timeframe}:{head}",
+                    feature_set={"features": list(FEATURES), "target_head": head},
+                    hyperparameters={"algorithm": "rf", "target_head": head},
+                )
+                results[head] = {"status": "completed", "model_id": model.pk, "promoted": promoted, **metrics}
+            finally:
+                for path in model_dir.iterdir():
+                    path.unlink(missing_ok=True)
+                model_dir.rmdir()
+        return results
 
     def train_active_symbols(self, timeframe: str = "M1", min_accuracy: float = 0.52, round_trip_cost_bps: float = 0.0) -> dict[str, Any]:
         from apps.market_data.services import MarketDataService

@@ -19,7 +19,7 @@ def _clip_probability(value:Any)->float:
 class EnsemblePredictor:
     """Run only models compatible with the current feature contract."""
     def __init__(self,symbol:str,timeframe:str,weights:dict[str,float]|None=None):
-        self.symbol=symbol; self.timeframe={"M1":"1m","M2":"2m","M5":"5m","M10":"10m","M15":"15m","M30":"30m","H1":"1h","H4":"4h","D1":"1d"}.get(str(timeframe).upper(),str(timeframe).lower()); self.models={}; self.weights=dict(DEFAULT_WEIGHTS)
+        self.symbol=symbol; self.timeframe={"M1":"1m","M2":"2m","M5":"5m","M10":"10m","M15":"15m","M30":"30m","H1":"1h","H4":"4h","D1":"1d"}.get(str(timeframe).upper(),str(timeframe).lower()); self.models={}; self.head_models={}; self.weights=dict(DEFAULT_WEIGHTS)
         if weights: self.weights.update({k:max(0.0,float(v)) for k,v in weights.items()})
         self._load_models()
     def _load_models(self)->None:
@@ -33,7 +33,8 @@ class EnsemblePredictor:
             from .models import AIModel
             registry_name = f"{self.symbol}-{self.timeframe}-"
             champion = AIModel.objects.filter(
-                name__startswith=registry_name, status="champion"
+                name__startswith=registry_name, status="champion",
+                metadata__target_head__isnull=True,
             ).order_by("-created_at").first()
             if champion is None:
                 return
@@ -61,6 +62,34 @@ class EnsemblePredictor:
                     pass
             self._validate_input(model, np.zeros((1, len(MODEL_FEATURE_NAMES)), dtype=float))
             self.models[key] = model
+            # Independent heads have their own target labels, artifacts and
+            # champions. They are exposed as advisory probabilities only.
+            head_names = (
+                "next_tick_direction",
+                "next_candle_direction",
+                "short_horizon_reversal_probability",
+            )
+            for head_model in AIModel.objects.filter(
+                name__startswith=registry_name,
+                status="champion",
+                metadata__target_head__in=head_names,
+            ).order_by("-created_at"):
+                head = str((head_model.metadata or {}).get("target_head") or "")
+                if head in self.head_models:
+                    continue
+                head_artifact = str((head_model.metadata or {}).get("artifact") or "")
+                if not head_artifact:
+                    continue
+                head_path = download_verified_artifact(head_artifact, MODEL_FEATURE_NAMES)
+                try:
+                    head_estimator = joblib.load(head_path)
+                finally:
+                    try:
+                        os.unlink(head_path)
+                    except OSError:
+                        pass
+                self._validate_input(head_estimator, np.zeros((1, len(MODEL_FEATURE_NAMES)), dtype=float))
+                self.head_models[head] = head_estimator
         except Exception:
             logger.warning("Failed to load registered champion %s/%s", self.symbol, self.timeframe, exc_info=True)
     @staticmethod
@@ -101,4 +130,26 @@ class EnsemblePredictor:
         if abs(probability-.5)<avoid_band or confidence<min_confidence: decision="AVOID"
         return {"decision":decision,"direction":direction,"probability":round(probability,4),"confidence":round(confidence,4),"agreement":round(agreement,4),"std_dev":round(std,4),"models_used":len(usable),"model_types":[p["model"] for p in usable],"model_outputs":usable}
     def predict(self,X:np.ndarray)->dict[str,Any]:
-        return self.consensus(self._run_models(np.asarray(X,dtype=float)),avoid_band=float(os.environ.get("AI_ENSEMBLE_AVOID_BAND","0.10")),min_confidence=float(os.environ.get("AI_ENSEMBLE_MIN_CONFIDENCE","0.65")))
+        vector = np.asarray(X, dtype=float)
+        result = self.consensus(
+            self._run_models(vector),
+            avoid_band=float(os.environ.get("AI_ENSEMBLE_AVOID_BAND", "0.10")),
+            min_confidence=float(os.environ.get("AI_ENSEMBLE_MIN_CONFIDENCE", "0.65")),
+        )
+        heads = {}
+        for head, model in self.head_models.items():
+            try:
+                probability = self._predict_one("rf", model, vector)
+                if not np.isfinite(probability) or not 0.0 <= probability <= 1.0:
+                    continue
+                heads[head] = {
+                    "probability": round(float(probability), 6),
+                    "direction": ("UP" if probability > 0.5 else "DOWN" if probability < 0.5 else "FLAT") if head != "short_horizon_reversal_probability" else None,
+                    "model_type": "independent_calibrated_random_forest",
+                    "advisory_only": True,
+                }
+            except Exception:
+                logger.warning("AI prediction head inference failed for %s/%s/%s", self.symbol, self.timeframe, head, exc_info=True)
+        result["prediction_heads"] = heads
+        result["prediction_heads_available"] = sorted(heads)
+        return result

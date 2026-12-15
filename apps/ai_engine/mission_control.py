@@ -7,7 +7,7 @@ from django.conf import settings
 from django.db.models import Count, OuterRef, Q, Subquery
 from django.utils import timezone
 
-from apps.ai_engine.models import AIModel, AnomalyEvent, MarketRegime, Prediction
+from apps.ai_engine.models import AIModel, AnomalyEvent, MarketRegime, Prediction, SignalDecisionEvent
 from apps.market_data.models import MarketSymbol, Tick
 
 
@@ -48,6 +48,7 @@ def build_mission_control_snapshot(*, user, limit: int = 40) -> dict:
             "generated_at": now.isoformat(), "source": "persisted_broker_observations",
             "market_count": 0, "live_count": 0, "stale_count": 0,
             "no_tick_count": 0, "markets": [], "models": _model_telemetry(),
+            "decision_tape": _decision_tape(user),
         }
 
     names = [item["symbol"] for item in symbols]
@@ -99,6 +100,7 @@ def build_mission_control_snapshot(*, user, limit: int = 40) -> dict:
             "prediction": prediction.prediction if prediction else None,
             "prediction_confidence": round(float(prediction.confidence), 2) if prediction else None,
             "prediction_age_seconds": round(prediction_age, 2) if prediction_age is not None else None,
+            "prediction_heads": (prediction.payload or {}).get("prediction_heads", {}) if prediction else {},
             "regime": regime.regime if regime else "unknown",
             "regime_confidence": round(float(regime.confidence), 2) if regime else None,
             "anomaly": anomaly.anomaly_type if anomaly else None,
@@ -110,7 +112,30 @@ def build_mission_control_snapshot(*, user, limit: int = 40) -> dict:
         "market_count": len(markets), "live_count": live_count, "stale_count": stale_count,
         "no_tick_count": len(markets) - live_count - stale_count,
         "markets": markets, "models": _model_telemetry(),
+        "decision_tape": _decision_tape(user),
     }
+
+
+def _decision_tape(user) -> list[dict]:
+    """Return a bounded user-scoped trace of decisions and execution facts."""
+    rows = SignalDecisionEvent.objects.filter(user=user).order_by("-created_at")[:50]
+    return [
+        {
+            "correlation_id": row.correlation_id,
+            "event_type": row.event_type,
+            "decision": row.decision or None,
+            "status": row.status,
+            "reason": row.reason,
+            "execution_order_id": row.execution_order_id or None,
+            "broker_order_id": row.broker_order_id or None,
+            "risk_assessment_id": row.risk_assessment_id or None,
+            "broker_report_id": row.broker_report_id or None,
+            "broker_latency_ms": row.broker_latency_ms,
+            "created_at": row.created_at.isoformat(),
+            "payload": row.payload if isinstance(row.payload, dict) else {},
+        }
+        for row in rows
+    ]
 
 
 def _model_telemetry() -> list[dict]:
@@ -123,5 +148,7 @@ def _model_telemetry() -> list[dict]:
             "status": model.status, "accuracy": round(float(model.accuracy) * 100, 2),
             "drift_status": str(drift) if drift else "not_measured",
             "feature_drift_status": str(metadata.get("feature_drift_status") or "not_measured"),
+            "target_head": str(metadata.get("target_head") or "triple_barrier_consensus"),
+            "execution_eligible": bool(metadata.get("execution_eligible", True)),
         })
     return rows

@@ -88,7 +88,7 @@ class InferenceService:
                     return {'direction':'AVOID','probability':0.0,'expected_return':0.0,'risk_score':1.0,'models_used':0,'model_types':[],'source':'invalid_ensemble_output','consensus':{'decision':'AVOID','probability':0.0,'confidence':0.0,'models_used':0,'reason':'invalid_ensemble_output'}}
                 direction=_decision(result.get('direction'))
                 consensus={'decision':direction,'probability':round(prob,6),'confidence':round(confidence,2),'agreement':round(agreement,6),'disagreement':round(disagreement,6),'models_used':models_used,'model_types':result.get('model_types',[]),'method':result.get('method','weighted_average'),'model_outputs':result.get('model_outputs',result.get('predictions',[]))}
-                return {'direction':direction,'probability':prob,'expected_return':0.0,'expected_return_available':False,'expected_return_source':'not_estimated_by_direction_classifier','risk_score':max(0,min(1,_num(features.get('portfolio_risk'))+_num(features.get('drawdown')))),'models_used':consensus['models_used'],'model_types':consensus['model_types'],'consensus':consensus,'source':'trained_ensemble'}
+                return {'direction':direction,'probability':prob,'expected_return':0.0,'expected_return_available':False,'expected_return_source':'not_estimated_by_direction_classifier','risk_score':max(0,min(1,_num(features.get('portfolio_risk'))+_num(features.get('drawdown')))),'models_used':consensus['models_used'],'model_types':consensus['model_types'],'consensus':consensus,'source':'trained_ensemble','prediction_heads':result.get('prediction_heads',{}),'prediction_heads_available':result.get('prediction_heads_available',[])}
             except Exception as exc:log.exception('AI ensemble inference failed',extra={'symbol':symbol}); return {'direction':'AVOID','probability':0.0,'expected_return':0.0,'risk_score':1.0,'models_used':0,'error':str(exc),'source':'trained_ensemble','consensus':{'decision':'AVOID','probability':0.0,'confidence':0.0,'models_used':0,'reason':'ensemble_inference_error'}}
         return {'direction':'AVOID','probability':0.0,'expected_return':0.0,'risk_score':1.0,'models_used':0,'model_types':[],'source':'no_trained_model','consensus':{'decision':'AVOID','probability':0.0,'confidence':0.0,'models_used':0,'reason':'no_trained_model'}}
 
@@ -216,7 +216,7 @@ class PredictionService:
         )
         champion_dataset = (effective_champion.metadata or {}).get("dataset") or {} if effective_champion else {}
         evaluation_horizon = int(champion_dataset.get("vertical_horizon_candles") or 5)
-        return Prediction.objects.create(
+        prediction = Prediction.objects.create(
             user=user,
             symbol=symbol,timeframe=timeframe,prediction=raw['direction'],probability=raw['probability'],
             confidence=round(consensus_confidence,2),expected_return=raw['expected_return'],risk_score=raw['risk_score'],
@@ -232,11 +232,30 @@ class PredictionService:
                 'source':raw.get('source'),'data_quality':data_quality,'market_regime':market_regime,'anomaly_check':anomaly_check,'consensus':consensus,'feature_set':model_features,'expected_return_available':bool(raw.get('expected_return_available',False)),'expected_return_source':raw.get('expected_return_source','not_estimated_by_direction_classifier'),
                 'price_action':{k:feats.get(k) for k in FEATURE_NAMES},
                 'feature_values': feats,
+                'prediction_heads': raw.get('prediction_heads', {}),
+                'prediction_heads_available': raw.get('prediction_heads_available', []),
                 'ai_feedback':{'accuracy':feedback_accuracy,'mean_return':feedback_return,'sample_count':feedback_count},
                 'strategy_signal':{'bias':signal_bias,'confidence':signal_confidence,'sample_count':signal_count},
                 'reference_price':float(candles[-1].get('close')) if candles and candles[-1].get('close') is not None else None,
             }
         )
+        from .decision_tape import prediction_correlation_id, record_signal_event
+        record_signal_event(
+            event_type="prediction_generated", status="created",
+            correlation_id=prediction_correlation_id(prediction), user=user,
+            prediction=prediction, decision=prediction.prediction,
+            reason=str((prediction.payload.get("consensus") or {}).get("reason") or ""),
+            broker_latency_ms=(prediction.payload or {}).get("latency_ms"),
+            payload={
+                "symbol": symbol, "timeframe": timeframe,
+                "probability": prediction.probability,
+                "confidence": prediction.confidence,
+                "models_used": (prediction.payload.get("consensus") or {}).get("models_used", 0),
+                "prediction_heads": prediction.payload.get("prediction_heads", {}),
+                "data_quality": prediction.payload.get("data_quality", {}),
+            },
+        )
+        return prediction
 
 class EnsembleService:
     def combine(self,predictions:Iterable[dict],method='weighted_average'):
@@ -272,7 +291,18 @@ class RecommendationService:
         blocked=chop>self.MAX_CHOP or confluence<self.MIN_CONFLUENCE or (alignment==0 and abs(_num(price_action.get('trend_score')))>0.15) or data_unhealthy or regime_unfavorable or anomaly_detected or strategy_unavailable or strategy_conflict
         actionable=decision in {'BUY','SELL'} and confidence>=self.MIN_CONFIDENCE and models>=self.MIN_MODELS and not blocked
         rec=decision if actionable else 'WAIT'; risk='high' if prediction.risk_score>.6 else 'medium' if prediction.risk_score>.3 else 'low'; evidence={**payload,'consensus':{**consensus,'decision':decision,'confidence':confidence,'actionable':actionable},'strategy_confirmation':{'direction':strategy_direction,'sample_count':strategy_count,'conflict':strategy_conflict,'unavailable':strategy_unavailable},'data_quality_gate':data_quality,'market_regime_gate':market_regime,'anomaly_gate':anomaly_check,'price_action_gate':{'confluence':confluence,'chop':chop,'mtf_alignment':alignment,'blocked':blocked}}
-        return AIRecommendation.objects.create(user=user,symbol=symbol,recommendation=rec,confidence=confidence,risk_level=risk,reason=f'{rec} based on ensemble consensus {decision}, {confidence:.1f}% confidence; strategy confirmation={strategy_direction}, data healthy={not data_unhealthy}, price-action confluence={confluence:.2f}, chop={chop:.2f}.',evidence=evidence)
+        recommendation = AIRecommendation.objects.create(user=user,symbol=symbol,recommendation=rec,confidence=confidence,risk_level=risk,reason=f'{rec} based on ensemble consensus {decision}, {confidence:.1f}% confidence; strategy confirmation={strategy_direction}, data healthy={not data_unhealthy}, price-action confluence={confluence:.2f}, chop={chop:.2f}.',evidence=evidence)
+        from .decision_tape import prediction_correlation_id, record_signal_event
+        record_signal_event(
+            event_type="recommendation_gate", status="approved" if actionable else "blocked",
+            correlation_id=prediction_correlation_id(prediction), user=user,
+            prediction=prediction, decision=rec, reason=recommendation.reason,
+            payload={"recommendation_id": recommendation.pk, "confidence": confidence, "risk_level": risk,
+                     "strategy_confirmation": evidence["strategy_confirmation"],
+                     "data_quality_gate": data_quality, "market_regime_gate": market_regime,
+                     "anomaly_gate": anomaly_check, "price_action_gate": evidence["price_action_gate"]},
+        )
+        return recommendation
 
 class ConsensusDecisionGate:
     """Fail-closed execution gate shared with the advisory recommendation rules."""

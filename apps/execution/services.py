@@ -59,7 +59,14 @@ class OrderValidationService:
 
 class OrderService:
     def create_order(self, user, **data):
-        order=OrderRepository().create(user=user, **data); ExecutionLogRepository().log(order,'OrderCreated',order.status,'Order created'); return order
+        order=OrderRepository().create(user=user, **data); ExecutionLogRepository().log(order,'OrderCreated',order.status,'Order created')
+        try:
+            from apps.ai_engine.decision_tape import record_order_event
+            record_order_event(order, "execution_order_created", order.status, "Execution order accepted into canonical order workflow")
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("signal decision tape order event persistence failed", extra={"order_id": order.pk})
+        return order
     def cancel(self, order):
         # Lock queue state first, matching the worker's claim order. A broker-
         # submitted/accepted contract cannot be made cancelled by editing local

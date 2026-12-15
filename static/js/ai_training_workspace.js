@@ -58,6 +58,7 @@
     };
     const marketsNode = missionPanel.querySelector('[data-mc-markets]');
     const modelsNode = missionPanel.querySelector('[data-mc-models]');
+    const tapeNode = missionPanel.querySelector('[data-mc-decision-tape]');
     const setMetric = (selector, value) => {
       const node = missionPanel.querySelector(selector);
       if (node) node.textContent = value === null || value === undefined ? '—' : String(value);
@@ -133,6 +134,8 @@
             cell(tr, market.spread === null ? 'Unavailable' : market.spread);
             cell(tr, market.prediction);
             cell(tr, market.prediction_confidence === null ? null : `${market.prediction_confidence}%`);
+            const headSummary = Object.entries(market.prediction_heads || {}).map(([name, head]) => `${name.replaceAll('_', ' ')} ${Number(head.probability * 100).toFixed(1)}%`).join(' · ');
+            cell(tr, headSummary || 'No independently trained heads');
             cell(tr, market.regime);
             cell(tr, market.anomaly ? `${market.anomaly} (${market.anomaly_score})` : 'None recorded');
             fragment.appendChild(tr);
@@ -144,6 +147,26 @@
             marketsNode.replaceChildren(tr);
           }
         }
+        if (tapeNode) {
+          const fragment = document.createDocumentFragment();
+          (snapshot.decision_tape || []).forEach((event) => {
+            const tr = document.createElement('tr');
+            cell(tr, event.created_at ? new Date(event.created_at).toLocaleTimeString() : '—');
+            cell(tr, event.event_type);
+            cell(tr, event.decision || '—');
+            cell(tr, event.status);
+            cell(tr, event.reason || '—');
+            cell(tr, event.broker_order_id || event.execution_order_id || event.correlation_id);
+            cell(tr, event.broker_latency_ms === null ? '—' : `${event.broker_latency_ms} ms`);
+            fragment.appendChild(tr);
+          });
+          tapeNode.replaceChildren(fragment);
+          if (!snapshot.decision_tape?.length) {
+            const tr = document.createElement('tr');
+            cell(tr, 'No signal or execution events have been recorded for this user yet.');
+            tapeNode.replaceChildren(tr);
+          }
+        }
         if (modelsNode) {
           const fragment = document.createDocumentFragment();
           (snapshot.models || []).forEach((model) => {
@@ -152,7 +175,7 @@
             const name = document.createElement('strong');
             name.textContent = `${model.algorithm} · ${model.status}`;
             const detail = document.createElement('small');
-            detail.textContent = `${model.accuracy}% registry accuracy · drift ${model.drift_status}`;
+            detail.textContent = `${model.target_head} · ${model.accuracy}% registry accuracy · drift ${model.drift_status} · ${model.execution_eligible ? 'execution candidate' : 'advisory only'}`;
             chip.append(name, detail);
             fragment.appendChild(chip);
           });

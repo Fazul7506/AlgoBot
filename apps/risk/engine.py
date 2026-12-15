@@ -93,6 +93,18 @@ class RiskEngine:
                 'ai_consensus': (getattr(order, 'routing_context', {}) or {}).get('ai_consensus', {}),
             },
         )
+        if getattr(assessment, "pk", None):
+            try:
+                from apps.ai_engine.decision_tape import record_order_event
+                record_order_event(
+                    order, "risk_gate", "approved" if assessment.approved else "blocked",
+                    assessment.rejection_reason,
+                    risk_assessment=assessment,
+                    payload={"risk_score": getattr(assessment, "risk_score", score), "approved": assessment.approved,
+                             "latency_ms": (time.perf_counter() - start) * 1000},
+                )
+            except Exception:
+                logger.exception("signal decision tape risk event persistence failed", extra={"order_id": order.pk})
         logger.info(
             'Risk assessment order=%s approved=%s score=%s latency_ms=%.3f',
             order.pk,

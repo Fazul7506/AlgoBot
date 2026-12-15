@@ -380,6 +380,26 @@ class ExecutionManagementSystem:
             latency=result.get('latency', latency), fees=Decimal(str(result.get('fees', 0))),
             status=status_value, raw_report=result,
         )
+        try:
+            routing_context = order.routing_context if isinstance(order.routing_context, dict) else {}
+            prediction_id = routing_context.get("prediction_id")
+            from apps.ai_engine.decision_tape import record_signal_event
+            from apps.ai_engine.models import Prediction
+            prediction = await sync_to_async(Prediction.objects.filter(pk=prediction_id).first)() if prediction_id else None
+            correlation_id = f"prediction:{prediction.pk}" if prediction else str(routing_context.get("correlation_id") or f"broker-order:{order.pk}")
+            await sync_to_async(record_signal_event, thread_sensitive=True)(
+                event_type="broker_execution_report", status=status_value,
+                correlation_id=correlation_id, user=order.user, prediction=prediction,
+                decision=order.direction, reason="Broker execution report persisted",
+                broker_order_id=str(order.broker_order_id or order.pk), broker_report_id=str(report.pk),
+                broker_latency_ms=float(result.get("latency") or latency or 0),
+                payload={"broker_type": order.broker.broker_type, "symbol": order.symbol,
+                         "status": status_value, "execution_price": str(executed),
+                         "requested_price": str(requested), "fees": str(result.get("fees", 0))},
+            )
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("signal decision tape broker report persistence failed", extra={"broker_order_id": order.pk})
         if status_value == "filled":
             routing = order.routing_context if isinstance(order.routing_context, dict) else {}
             automation = routing.get("automation") if isinstance(routing.get("automation"), dict) else {}
@@ -438,7 +458,7 @@ class ExecutionEngine:
             if tick is None: raise BrokerRoutingError('AI-assisted execution requires fresh normalized market data')
             spread = float(tick.ask - tick.bid) if tick.bid is not None and tick.ask is not None else 0
             ctx = {'market_data': {'close': float(tick.quote), 'open': float(tick.quote), 'high': float(tick.quote), 'low': float(tick.quote), 'spread': spread}}
-            analysis = AIEngine().analyze(symbol, routing.get('timeframe', 'M1'), ctx)
+            analysis = AIEngine().analyze(symbol, routing.get('timeframe', 'M1'), ctx, user=user)
             recommendation = analysis['recommendation']
             minimum_confidence = float(routing.get('minimum_ai_confidence', 65))
             if recommendation.confidence < minimum_confidence or recommendation.recommendation == 'WAIT': raise BrokerRoutingError(f'AI gate blocked the order: {recommendation.recommendation} at {recommendation.confidence:.1f}% confidence')
@@ -447,6 +467,7 @@ class ExecutionEngine:
             if direction in {'SELL', 'PUT', 'FALL'} and recommendation.recommendation != 'SELL': raise BrokerRoutingError('AI gate rejected a SELL/PUT order')
             routing['ai_decision'] = {'recommendation': recommendation.recommendation, 'confidence': recommendation.confidence, 'prediction': analysis['prediction'].prediction}
             routing['ai_consensus'] = (analysis['prediction'].payload or {}).get('consensus', {})
+            routing['prediction_id'] = analysis['prediction'].pk
             data['routing_context'] = routing
 
         routing['account_type'] = verified_environment

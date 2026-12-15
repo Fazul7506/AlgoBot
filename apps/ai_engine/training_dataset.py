@@ -29,6 +29,10 @@ class FeatureDataset:
     label_end_indices: np.ndarray
     sample_start_indices: np.ndarray
     metadata: dict[str, Any]
+    next_tick_y: np.ndarray | None = None
+    next_candle_y: np.ndarray | None = None
+    reversal_y: np.ndarray | None = None
+    head_X: np.ndarray | None = None
 
 
 def _timeframe_storage_aliases(timeframe: str) -> tuple[str, ...]:
@@ -138,6 +142,34 @@ def build_direction_dataset(
     label_end_indices: list[int] = []
     sample_start_indices: list[int] = []
     feedback_rows = 0
+    next_tick_labels: list[float] = []
+    next_candle_labels: list[int] = []
+    reversal_labels: list[int] = []
+    head_rows: list[list[float]] = []
+    # Tick-head labels are built only from persisted broker-ingested ticks.
+    # The first two ticks must occur after the completed feature candle; no
+    # candle close is allowed to peek into ticks that happened inside it.
+    from apps.market_data.models import Tick, MarketSymbol
+    market_symbol = MarketSymbol.objects.filter(symbol=symbol, is_active=True, is_tradable=True).first()
+    tick_epochs: list[int] = []
+    tick_quotes: list[float] = []
+    if market_symbol is not None:
+        tick_rows = Tick.objects.filter(
+            symbol=market_symbol,
+            epoch__gt=int(candles[60]["epoch"]),
+        ).order_by("epoch", "id").values_list("epoch", "quote")
+        for tick_epoch, tick_quote in tick_rows.iterator(chunk_size=5000):
+            try:
+                quote = float(tick_quote)
+                if np.isfinite(quote) and quote > 0:
+                    tick_epochs.append(int(tick_epoch))
+                    tick_quotes.append(quote)
+            except (TypeError, ValueError, OverflowError):
+                continue
+    tick_epochs_array = np.asarray(tick_epochs, dtype=np.int64)
+    tick_quotes_array = np.asarray(tick_quotes, dtype=np.float64)
+    from bisect import bisect_right
+    last_tick_pair_end = -1
     ambiguous_events = 0
     gap_events_discarded = 0
     from .external_signals import ExternalSignalTimeline
@@ -159,6 +191,32 @@ def build_direction_dataset(
             entry = closes[i]
             if not np.isfinite(entry) or entry <= 0:
                 continue
+            # Store the auxiliary-head feature row independently of the
+            # triple-barrier label. Ambiguous barrier events must not bias the
+            # next-tick, next-candle or reversal training populations.
+            head_rows.append(features)
+            next_return = (closes[i + 1] - closes[i]) / closes[i]
+            if not np.isfinite(next_return) or next_return == 0:
+                next_candle_labels.append(-1)
+                reversal_labels.append(-1)
+            else:
+                next_direction = int(next_return > 0)
+                prior_return = (closes[i] - closes[max(0, i - 3)]) / closes[max(0, i - 3)]
+                prior_direction = int(prior_return > 0)
+                next_candle_labels.append(next_direction)
+                reversal_labels.append(int(next_direction != prior_direction) if prior_return != 0 else -1)
+            if len(tick_epochs_array):
+                completed_candle_epoch = int(candles[i]["epoch"]) + expected_interval
+                tick_index = bisect_right(tick_epochs, completed_candle_epoch)
+                if tick_index + 1 < len(tick_quotes_array) and tick_index > last_tick_pair_end:
+                    tick_delta = tick_quotes_array[tick_index + 1] - tick_quotes_array[tick_index]
+                    next_tick_labels.append(1.0 if tick_delta > 0 else 0.0 if tick_delta < 0 else float("nan"))
+                    last_tick_pair_end = tick_index + 1
+                else:
+                    next_tick_labels.append(float("nan"))
+            else:
+                next_tick_labels.append(float("nan"))
+
             # The 20 returns end at the event start; no future observations enter volatility.
             observed_volatility = float(np.std(log_returns[max(0, i - 20):i], ddof=1))
             if not np.isfinite(observed_volatility) or observed_volatility <= 0:
@@ -204,6 +262,10 @@ def build_direction_dataset(
         next_returns=np.asarray(event_returns, dtype=np.float64),
         label_end_indices=np.asarray(label_end_indices, dtype=np.int64),
         sample_start_indices=np.asarray(sample_start_indices, dtype=np.int64),
+        head_X=np.asarray(head_rows, dtype=np.float64),
+        next_tick_y=np.asarray(next_tick_labels, dtype=np.float64),
+        next_candle_y=np.asarray(next_candle_labels, dtype=np.int8),
+        reversal_y=np.asarray(reversal_labels, dtype=np.int8),
         metadata={
             **pipeline.dataset_metadata(symbol, timeframe),
             **getattr(pipeline, "last_dataset_quality", {}),
@@ -211,6 +273,11 @@ def build_direction_dataset(
             "rows": len(rows), "feature_count": len(MODEL_FEATURE_NAMES),
             "feature_set": list(MODEL_FEATURE_NAMES),
             "label": "triple_barrier_first_touch_direction",
+            "prediction_heads": {
+                "next_tick_direction": {"label_source": "two_consecutive_persisted_broker_ticks_after_completed_candle", "available_samples": int(np.isfinite(next_tick_labels).sum())},
+                "next_candle_direction": {"label_source": "next_persisted_candle_close_vs_current_close", "available_samples": int(np.sum(np.asarray(next_candle_labels) >= 0))},
+                "short_horizon_reversal_probability": {"label_source": "next_candle_direction_opposes_prior_three_candle_momentum", "available_samples": int(np.sum(np.asarray(reversal_labels) >= 0))},
+            },
             "return_target": "realized_triple_barrier_event_return",
             "label_rule": "volatility_scaled_upper_lower_barriers_with_vertical_timeout",
             "vertical_horizon_candles": int(vertical_horizon),
