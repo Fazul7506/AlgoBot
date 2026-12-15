@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
-from apps.core.middleware.mission_control import MissionControlRequestLoggingMiddleware
+from apps.core.middleware.mission_control import ExpectedRequestNoiseFilter, MissionControlRequestLoggingMiddleware
 
 
 class MissionControlRequestLoggingTests(SimpleTestCase):
@@ -14,6 +14,7 @@ class MissionControlRequestLoggingTests(SimpleTestCase):
             method="GET",
             request_id="test-request",
             headers={},
+            user=SimpleNamespace(is_authenticated=True),
         )
         response = SimpleNamespace(status_code=status_code, data={})
         middleware = MissionControlRequestLoggingMiddleware(lambda _request: response)
@@ -38,3 +39,59 @@ class MissionControlRequestLoggingTests(SimpleTestCase):
     def test_client_error_remains_warning(self):
         record = self._run(400, 100)
         self.assertEqual(record.levelno, logging.WARNING)
+
+
+    def test_anonymous_browser_token_401_is_not_request_warning_telemetry(self):
+        request = SimpleNamespace(
+            path_info="/api/auth/browser-token/",
+            method="GET",
+            request_id="anonymous-bootstrap",
+            headers={},
+            user=SimpleNamespace(is_authenticated=False),
+        )
+        response = SimpleNamespace(status_code=401, data={})
+        middleware = MissionControlRequestLoggingMiddleware(lambda _request: response)
+        with patch("apps.core.middleware.mission_control.logger.log") as log:
+            middleware(request)
+        log.assert_not_called()
+
+
+class ExpectedRequestNoiseFilterTests(SimpleTestCase):
+    def _record(self, status_code, path):
+        record = logging.LogRecord(
+            "django.request", logging.WARNING, __file__, 1,
+            f"HTTP failure: {path}", (), None,
+        )
+        record.status_code = status_code
+        record.request = SimpleNamespace(
+            path_info=path,
+            path=path,
+            user=SimpleNamespace(is_authenticated=False),
+        )
+        return record
+
+    def test_known_secret_and_wordpress_probes_are_downgraded_to_info(self):
+        noise_filter = ExpectedRequestNoiseFilter()
+        for path in (
+            "/.env", "/.env.production", "/%2eenv.backup", "/js/.env",
+            "/.docker/.env", "/.aws/credentials", "/.git/config",
+            "/.cursor/mcp.json", "/.claude/settings.local.json",
+            "/wp-includes/wlwmanifest.xml", "//blog/wp-includes/wlwmanifest.xml",
+            "/xmlrpc.php", "/application_default_credentials.json",
+            "/credentials.json", "/secrets.json", "/env.txt",
+            "/actuator/env", "/api/actuator/env", "/appsettings.Production.json",
+            "/config/config.js", "/.gitlab-ci.yml",
+        ):
+            with self.subTest(path=path):
+                record = self._record(404, path)
+                self.assertTrue(noise_filter.filter(record))
+                self.assertEqual(record.levelno, logging.INFO)
+
+    def test_unrelated_not_found_remains_warning(self):
+        record = self._record(404, "/api/brokers/unknown-feature/")
+        self.assertTrue(ExpectedRequestNoiseFilter().filter(record))
+        self.assertEqual(record.levelno, logging.WARNING)
+
+    def test_anonymous_browser_token_401_is_filtered(self):
+        record = self._record(401, "/api/auth/browser-token/")
+        self.assertFalse(ExpectedRequestNoiseFilter().filter(record))
