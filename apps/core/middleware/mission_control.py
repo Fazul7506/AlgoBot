@@ -23,7 +23,7 @@ _RECONNAISSANCE_PATHS = (
         r"secrets|appsettings(?:\.[^/]*)?)\.json$",
         re.IGNORECASE,
     ),
-    re.compile(r"^(?:[^/]+/)*(?:env\.txt|\.gitlab-ci\.yml|robots\.txt)$", re.IGNORECASE),
+    re.compile(r"^(?:[^/]+/)*(?:env\.txt|\.gitlab-ci\.yml|robots\.txt|auth)$", re.IGNORECASE),
 )
 
 
