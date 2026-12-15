@@ -133,8 +133,29 @@ class MarketModelTrainer:
             raise ValueError("A positive administrator-supplied round-trip cost estimate is required for promotion-grade training")
         dataset = build_direction_dataset(symbol, timeframe)
         X, y, returns = dataset.X, dataset.y, dataset.next_returns
+        try:
+            head_results = self._train_prediction_heads(symbol, timeframe, dataset)
+        except Exception as exc:
+            logger.exception("Independent prediction-head training failed", extra={"symbol": symbol, "timeframe": timeframe})
+            head_results = {"status": "failed", "reason": str(exc)}
         if len(X) < 200 or len(np.unique(y)) < 2:
-            raise ValueError(f"Training data for {symbol}/{timeframe} is insufficient for validation")
+            completed_heads = any(
+                isinstance(item, dict) and item.get("status") == "completed"
+                for item in head_results.values()
+            ) if isinstance(head_results, dict) else False
+            if not completed_heads:
+                raise ValueError(f"Triple-barrier model and independent prediction heads lack sufficient validation data for {symbol}/{timeframe}")
+            now = timezone.now()
+            job = TrainingJob.objects.create(
+                status="completed", started_at=now, completed_at=now, duration=0,
+                metrics={
+                    "symbol": symbol, "timeframe": timeframe,
+                    "primary_model_status": "insufficient_triple_barrier_events",
+                    "prediction_heads": head_results,
+                    "message": "Independent prediction heads trained; the triple-barrier consensus model did not meet its data requirements.",
+                },
+            )
+            return job.metrics
 
         candidates = _candidate_factories()
         results = []
@@ -239,11 +260,6 @@ class MarketModelTrainer:
             job.duration = (job.completed_at - job.started_at).total_seconds()
             job.metrics = {"symbol": symbol, "timeframe": timeframe, "algorithm": best_algorithm, "promoted": promoted, **metrics, "dataset": dataset.metadata}
             job.save(update_fields=["model", "status", "completed_at", "duration", "metrics"])
-        try:
-            head_results = self._train_prediction_heads(symbol, timeframe, dataset)
-        except Exception as exc:
-            logger.exception("Independent prediction-head training failed", extra={"symbol": symbol, "timeframe": timeframe})
-            head_results = {"status": "failed", "reason": str(exc)}
         job.metrics = {**(job.metrics or {}), "prediction_heads": head_results}
         job.save(update_fields=["metrics"])
         return job.metrics

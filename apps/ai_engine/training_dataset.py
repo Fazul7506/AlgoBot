@@ -254,8 +254,8 @@ def build_direction_dataset(
         except (TypeError, ValueError, KeyError, FloatingPointError, OverflowError, IndexError):
             continue
 
-    if len(rows) < 200:
-        raise ValueError(f"Insufficient unambiguous triple-barrier events for {symbol}/{timeframe}: {len(rows)}")
+    if len(head_rows) < 250:
+        raise ValueError(f"Insufficient point-in-time feature rows for independent prediction heads: {len(head_rows)}")
     return FeatureDataset(
         X=np.asarray(rows, dtype=np.float64),
         y=np.asarray(labels, dtype=np.int8),
@@ -270,7 +270,7 @@ def build_direction_dataset(
             **pipeline.dataset_metadata(symbol, timeframe),
             **getattr(pipeline, "last_dataset_quality", {}),
             "gap_events_discarded": int(gap_events_discarded),
-            "rows": len(rows), "feature_count": len(MODEL_FEATURE_NAMES),
+            "rows": len(rows), "head_rows": len(head_rows), "feature_count": len(MODEL_FEATURE_NAMES),
             "feature_set": list(MODEL_FEATURE_NAMES),
             "label": "triple_barrier_first_touch_direction",
             "prediction_heads": {

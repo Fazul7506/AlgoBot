@@ -23,47 +23,42 @@ class EnsemblePredictor:
         if weights: self.weights.update({k:max(0.0,float(v)) for k,v in weights.items()})
         self._load_models()
     def _load_models(self)->None:
-        """Load only the database-designated champion artifact for this symbol.
-
-        Older implementations globbed every algorithm file in AI_MODEL_DIR,
-        which allowed stale challengers from previous training runs to vote
-        alongside the current champion. The registry is the source of truth.
-        """
+        """Load the primary champion and any independently trained target heads."""
         try:
             from .models import AIModel
+            import joblib
+
             registry_name = f"{self.symbol}-{self.timeframe}-"
             champion = AIModel.objects.filter(
-                name__startswith=registry_name, status="champion",
+                name__startswith=registry_name,
+                status="champion",
                 metadata__target_head__isnull=True,
             ).order_by("-created_at").first()
-            if champion is None:
-                return
-            artifact = str((champion.metadata or {}).get("artifact") or "")
-            if not artifact:
-                logger.warning("Champion AI artifact reference is missing for %s/%s", self.symbol, self.timeframe)
-                return
-            import joblib
-            # Training persists canonical short identifiers; accept legacy aliases too.
-            key = {
-                "rf": "rf", "random_forest": "rf",
-                "xgb": "xgb", "xgboost": "xgb",
-                "lgb": "lgb", "lightgbm": "lgb",
-            }.get(str(champion.algorithm).lower())
-            if key is None:
-                logger.warning("Unsupported champion algorithm %s", champion.algorithm)
-                return
-            verified_path = download_verified_artifact(artifact, MODEL_FEATURE_NAMES)
-            try:
-                model = joblib.load(verified_path)
-            finally:
-                try:
-                    os.unlink(verified_path)
-                except OSError:
-                    pass
-            self._validate_input(model, np.zeros((1, len(MODEL_FEATURE_NAMES)), dtype=float))
-            self.models[key] = model
-            # Independent heads have their own target labels, artifacts and
-            # champions. They are exposed as advisory probabilities only.
+            if champion is not None:
+                artifact = str((champion.metadata or {}).get("artifact") or "")
+                key = {
+                    "rf": "rf", "random_forest": "rf",
+                    "xgb": "xgb", "xgboost": "xgb",
+                    "lgb": "lgb", "lightgbm": "lgb",
+                }.get(str(champion.algorithm).lower())
+                if artifact and key:
+                    verified_path = download_verified_artifact(artifact, MODEL_FEATURE_NAMES)
+                    try:
+                        model = joblib.load(verified_path)
+                    finally:
+                        try:
+                            os.unlink(verified_path)
+                        except OSError:
+                            pass
+                    self._validate_input(model, np.zeros((1, len(MODEL_FEATURE_NAMES)), dtype=float))
+                    self.models[key] = model
+                elif not artifact:
+                    logger.warning("Champion AI artifact reference is missing for %s/%s", self.symbol, self.timeframe)
+                else:
+                    logger.warning("Unsupported champion algorithm %s", champion.algorithm)
+
+            # These models have different labels and independent calibration.
+            # They are not blended into the trade-consensus classifier.
             head_names = (
                 "next_tick_direction",
                 "next_candle_direction",
@@ -77,19 +72,25 @@ class EnsemblePredictor:
                 head = str((head_model.metadata or {}).get("target_head") or "")
                 if head in self.head_models:
                     continue
-                head_artifact = str((head_model.metadata or {}).get("artifact") or "")
-                if not head_artifact:
+                artifact = str((head_model.metadata or {}).get("artifact") or "")
+                if not artifact:
                     continue
-                head_path = download_verified_artifact(head_artifact, MODEL_FEATURE_NAMES)
                 try:
-                    head_estimator = joblib.load(head_path)
-                finally:
+                    verified_path = download_verified_artifact(artifact, MODEL_FEATURE_NAMES)
                     try:
-                        os.unlink(head_path)
-                    except OSError:
-                        pass
-                self._validate_input(head_estimator, np.zeros((1, len(MODEL_FEATURE_NAMES)), dtype=float))
-                self.head_models[head] = head_estimator
+                        model = joblib.load(verified_path)
+                    finally:
+                        try:
+                            os.unlink(verified_path)
+                        except OSError:
+                            pass
+                    self._validate_input(model, np.zeros((1, len(MODEL_FEATURE_NAMES)), dtype=float))
+                    self.head_models[head] = model
+                except Exception:
+                    logger.warning(
+                        "Failed to load AI prediction head %s for %s/%s",
+                        head, self.symbol, self.timeframe, exc_info=True,
+                    )
         except Exception:
             logger.warning("Failed to load registered champion %s/%s", self.symbol, self.timeframe, exc_info=True)
     @staticmethod

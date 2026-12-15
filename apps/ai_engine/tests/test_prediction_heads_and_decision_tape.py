@@ -38,6 +38,24 @@ class IndependentPredictionHeadTests(TestCase):
         self.assertIsNone(result["prediction_heads"]["short_horizon_reversal_probability"]["direction"])
         self.assertTrue(all(item["advisory_only"] for item in result["prediction_heads"].values()))
 
+    def test_head_only_registry_loads_without_a_primary_consensus_champion(self):
+        import tempfile
+        from unittest.mock import patch
+        import joblib
+        from apps.ai_engine.models import AIModel
+
+        model = AIModel.objects.create(
+            name="R_100-1m-next_candle_direction-rf", version="head-1",
+            algorithm="rf", framework="scikit-learn", status="champion",
+            metadata={"target_head": "next_candle_direction", "artifact": "stored-head-artifact", "execution_eligible": False},
+        )
+        with tempfile.NamedTemporaryFile(suffix=".pkl") as artifact:
+            joblib.dump(_FastEstimator(), artifact.name)
+            with patch("apps.ai_engine.ensemble_predictor.download_verified_artifact", return_value=artifact.name):
+                predictor = EnsemblePredictor("R_100", "M1")
+        self.assertEqual(predictor.models, {})
+        self.assertIn("next_candle_direction", predictor.head_models)
+
 
 class SignalDecisionTapeTests(TestCase):
     def test_events_are_correlated_and_keep_execution_evidence(self):
@@ -112,3 +130,31 @@ class IndependentHeadTrainingTests(TestCase):
         self.assertEqual(result["next_candle_direction"]["status"], "completed")
         self.assertEqual(result["short_horizon_reversal_probability"]["status"], "completed")
         self.assertNotEqual(result["next_candle_direction"]["model_id"], result["short_horizon_reversal_probability"]["model_id"])
+
+    def test_independent_heads_can_train_when_triple_barrier_consensus_is_insufficient(self):
+        from unittest.mock import patch
+        from apps.ai_engine.models import TrainingJob
+        from apps.ai_engine.training import FEATURES, MarketModelTrainer
+        from apps.ai_engine.training_dataset import FeatureDataset
+
+        rng = np.random.default_rng(92)
+        head_x = rng.normal(size=(360, len(FEATURES)))
+        dataset = FeatureDataset(
+            X=np.empty((0, len(FEATURES))), y=np.asarray([], dtype=np.int8),
+            next_returns=np.asarray([], dtype=float),
+            label_end_indices=np.asarray([], dtype=np.int64),
+            sample_start_indices=np.asarray([], dtype=np.int64),
+            metadata={"head_rows": 360},
+            next_tick_y=np.full(360, np.nan),
+            next_candle_y=(head_x[:, 0] > 0).astype(np.int8),
+            reversal_y=(head_x[:, 1] > 0).astype(np.int8),
+            head_X=head_x,
+        )
+        with patch("apps.ai_engine.training.build_direction_dataset", return_value=dataset), patch(
+            "sklearn.ensemble.RandomForestClassifier", _FastEstimator
+        ), patch("apps.ai_engine.artifact_storage.upload_model_artifacts", return_value={"artifact": "test-artifact"}):
+            result = MarketModelTrainer().train_symbol("R_100", "M1", round_trip_cost_bps=8)
+        self.assertEqual(result["primary_model_status"], "insufficient_triple_barrier_events")
+        self.assertEqual(result["prediction_heads"]["next_candle_direction"]["status"], "completed")
+        self.assertEqual(result["prediction_heads"]["short_horizon_reversal_probability"]["status"], "completed")
+        self.assertEqual(TrainingJob.objects.filter(metrics__symbol="R_100", status="completed").count(), 1)

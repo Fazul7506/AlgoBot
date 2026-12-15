@@ -180,8 +180,6 @@ class SignalDecisionEvent(models.Model):
     External domain identifiers are retained as strings to avoid introducing
     cross-app migration cycles; the canonical domain tables remain authoritative.
     """
-    import uuid as _uuid
-
     correlation_id = models.CharField(max_length=80, db_index=True)
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,

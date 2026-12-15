@@ -48,14 +48,17 @@ def record_order_event(order, event_type, status, reason="", *, risk_assessment=
     if prediction_id:
         from .models import Prediction
         prediction = Prediction.objects.filter(pk=prediction_id).first()
+    is_broker_order = hasattr(order, "broker_order_id")
+    fallback_id = f"broker-order:{order.pk}" if is_broker_order else f"execution-order:{order.pk}"
     correlation_id = prediction_correlation_id(prediction) if prediction else str(
-        context.get("correlation_id") or routing.get("correlation_id") or f"execution-order:{order.pk}"
+        context.get("correlation_id") or routing.get("correlation_id") or fallback_id
     )
     return record_signal_event(
         event_type=event_type, status=status, correlation_id=correlation_id,
         user=getattr(order, "user", None), prediction=prediction,
         decision=str(getattr(order, "direction", "") or ""), reason=reason,
-        execution_order_id=str(order.pk),
+        execution_order_id="" if is_broker_order else str(order.pk),
+        broker_order_id=str(getattr(order, "broker_order_id", "") or order.pk) if is_broker_order else "",
         risk_assessment_id=str(getattr(risk_assessment, "pk", "") or ""),
         payload=payload or {"symbol": getattr(order, "symbol", "")},
     )
