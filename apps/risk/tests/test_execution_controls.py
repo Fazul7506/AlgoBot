@@ -56,6 +56,7 @@ class ExecutionRiskFirewallSnapshotTests(SimpleTestCase):
             max_exposure=Decimal("0.35"),
             max_daily_loss=Decimal("0.04"),
             max_daily_profit=Decimal("0.06"),
+            max_drawdown=Decimal("0.10"),
         )
 
     def evaluate(self, **overrides):
@@ -64,7 +65,8 @@ class ExecutionRiskFirewallSnapshotTests(SimpleTestCase):
             "profile": self.profile, "open_positions": [],
             "settled_today": [], "recent_settlements": [],
             "max_consecutive_losses": 0, "max_stake_limit": None,
-            "unreconciled_position_count": 0, "broker_latency_ms": 100,
+            "unreconciled_position_count": 0, "snapshot_age_seconds": 1,
+            "max_snapshot_age_seconds": 120, "equity": None, "broker_latency_ms": 100,
             "max_latency_ms": 1000,
         }
         values.update(overrides)
@@ -100,6 +102,12 @@ class ExecutionRiskFirewallSnapshotTests(SimpleTestCase):
         )
         self.assertIn("broker_position_state_unreconciled", reasons)
         self.assertIn("max_stake_limit_exceeded", reasons)
+
+    def test_blocks_stale_account_snapshot_and_broker_reported_drawdown(self):
+        stale = self.evaluate(snapshot_age_seconds=180)
+        drawdown = self.evaluate(equity="900")
+        self.assertIn("broker_account_snapshot_stale", stale)
+        self.assertIn("max_account_drawdown_reached", drawdown)
 
     def test_never_combines_unknown_or_different_currencies(self):
         positions = [{"currency": "KES", "stake": "100"}]

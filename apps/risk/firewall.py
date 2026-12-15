@@ -25,7 +25,8 @@ class ExecutionRiskFirewall:
     def _evaluate_snapshot(
         *, balance, currency, stake, profile, open_positions,
         settled_today, recent_settlements, max_consecutive_losses=0, max_stake_limit=None,
-        unreconciled_position_count=0, broker_latency_ms=None, max_latency_ms=1000,
+        unreconciled_position_count=0, snapshot_age_seconds=0, max_snapshot_age_seconds=120,
+        equity=None, broker_latency_ms=None, max_latency_ms=1000,
     ):
         reasons = []
         balance_value, stake_value = _decimal(balance), _decimal(stake)
@@ -36,12 +37,20 @@ class ExecutionRiskFirewall:
             reasons.append("broker_account_balance_unavailable")
         if stake_value is None or stake_value <= 0:
             reasons.append("invalid_order_stake")
+        if snapshot_age_seconds is None or float(snapshot_age_seconds) > float(max_snapshot_age_seconds):
+            reasons.append("broker_account_snapshot_stale")
         if reasons:
             return reasons
 
         per_trade_limit = balance_value * _decimal(profile.max_risk_per_trade)
         if stake_value > per_trade_limit:
             reasons.append("max_risk_per_trade_exceeded")
+        equity_value = _decimal(equity)
+        drawdown_limit = _decimal(profile.max_drawdown)
+        if equity_value is not None and equity_value > 0 and drawdown_limit is not None:
+            account_drawdown = max(balance_value - equity_value, Decimal("0")) / balance_value
+            if account_drawdown >= drawdown_limit:
+                reasons.append("max_account_drawdown_reached")
         absolute_stake_limit = _decimal(max_stake_limit)
         if absolute_stake_limit is not None and absolute_stake_limit > 0 and stake_value > absolute_stake_limit:
             reasons.append("max_stake_limit_exceeded")
@@ -134,6 +143,13 @@ class ExecutionRiskFirewall:
         connection = BrokerConnection.objects.filter(broker_account=account).first()
         latency = connection.latency if connection and connection.latency else None
         max_latency = int(getattr(settings, "EXECUTION_MAX_BROKER_LATENCY_MS", 1000))
+        max_snapshot_age = int(getattr(settings, "BROKER_ACCOUNT_SNAPSHOT_MAX_AGE_SECONDS", 120))
+        snapshot_age = (
+            max(0.0, (timezone.now() - account.last_synced_at).total_seconds())
+            if account.last_synced_at else None
+        )
+        snapshot_fields = (account.credentials or {}).get("financial_snapshot_fields", [])
+        equity = account.equity if isinstance(snapshot_fields, list) and "equity" in snapshot_fields else None
         return self._evaluate_snapshot(
             balance=account.balance, currency=account.currency, stake=order.stake,
             profile=profile, open_positions=open_rows, settled_today=settled_today,
@@ -141,5 +157,8 @@ class ExecutionRiskFirewall:
             max_consecutive_losses=max_consecutive,
             max_stake_limit=max_stake_limit,
             unreconciled_position_count=unreconciled_count,
+            snapshot_age_seconds=snapshot_age,
+            max_snapshot_age_seconds=max_snapshot_age,
+            equity=equity,
             broker_latency_ms=latency, max_latency_ms=max_latency,
         )

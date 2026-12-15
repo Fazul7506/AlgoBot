@@ -214,6 +214,8 @@ class PredictionService:
             str((effective_champion.metadata or {}).get("feature_drift_status") or "not_measured")
             if effective_champion else "not_measured"
         )
+        champion_dataset = (effective_champion.metadata or {}).get("dataset") or {} if effective_champion else {}
+        evaluation_horizon = int(champion_dataset.get("vertical_horizon_candles") or 5)
         return Prediction.objects.create(
             user=user,
             symbol=symbol,timeframe=timeframe,prediction=raw['direction'],probability=raw['probability'],
@@ -226,7 +228,7 @@ class PredictionService:
                 'model_algorithm': effective_champion.algorithm if effective_champion else None,
                 'model_drift_status': champion_drift,
                 'feature_drift_status': champion_feature_drift,
-                'evaluation_horizon_candles': 1,
+                'evaluation_horizon_candles': evaluation_horizon,
                 'source':raw.get('source'),'data_quality':data_quality,'market_regime':market_regime,'anomaly_check':anomaly_check,'consensus':consensus,'feature_set':model_features,'expected_return_available':bool(raw.get('expected_return_available',False)),'expected_return_source':raw.get('expected_return_source','not_estimated_by_direction_classifier'),
                 'price_action':{k:feats.get(k) for k in FEATURE_NAMES},
                 'feature_values': feats,
