@@ -7,7 +7,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import user_passes_test
 from django.shortcuts import redirect, render
 from django.http import JsonResponse
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_GET, require_POST
 from django.db.models import Avg
 from django.utils import timezone
 from rest_framework import decorators, permissions, response, status, viewsets
@@ -316,10 +316,64 @@ def ai_training_status(request):
 @user_passes_test(lambda user: user.is_authenticated and user.is_active and user.is_staff and user.is_superuser, login_url="/login/")
 @require_GET
 def ai_mission_control_snapshot(request):
-    """Return read-only, persisted market and model telemetry for administrators."""
+    """Return persisted market telemetry and operator-control state."""
     from .mission_control import build_mission_control_snapshot
+    from apps.risk.models import ExecutionControl
 
-    return JsonResponse(build_mission_control_snapshot(user=request.user))
+    snapshot = build_mission_control_snapshot(user=request.user)
+    control = ExecutionControl.global_control()
+    snapshot["execution_controls"] = {
+        "shadow_mode": control.shadow_mode,
+        "pause_new_entries": control.pause_new_entries,
+        "emergency_kill_switch": control.emergency_kill_switch,
+        "updated_at": control.updated_at.isoformat(),
+    }
+    return JsonResponse(snapshot)
+
+
+@user_passes_test(lambda user: user.is_authenticated and user.is_active and user.is_staff and user.is_superuser, login_url="/login/")
+@require_POST
+def ai_mission_control_update_controls(request):
+    """Persist operator controls with an immutable audit event; CSRF remains enabled."""
+    import json
+    from django.db import transaction
+    from apps.risk.models import ExecutionControl, ExecutionControlEvent
+
+    allowed = {"shadow_mode", "pause_new_entries", "emergency_kill_switch"}
+    try:
+        payload = json.loads(request.body.decode("utf-8") or "{}")
+    except (UnicodeDecodeError, ValueError):
+        return JsonResponse({"status": "error", "detail": "Invalid JSON payload."}, status=400)
+    if not isinstance(payload, dict):
+        return JsonResponse({"status": "error", "detail": "JSON payload must be an object."}, status=400)
+    changes = payload.get("controls")
+    if not isinstance(changes, dict) or not changes or set(changes) - allowed:
+        return JsonResponse({"status": "error", "detail": "Provide one or more supported execution controls."}, status=400)
+    if any(not isinstance(value, bool) for value in changes.values()):
+        return JsonResponse({"status": "error", "detail": "Execution-control values must be boolean."}, status=400)
+    reason = str(payload.get("reason") or "").strip()[:500]
+    with transaction.atomic():
+        control = ExecutionControl.objects.select_for_update().get_or_create(singleton_key="global")[0]
+        previous = {
+            "shadow_mode": control.shadow_mode,
+            "pause_new_entries": control.pause_new_entries,
+            "emergency_kill_switch": control.emergency_kill_switch,
+        }
+        for key, value in changes.items():
+            setattr(control, key, value)
+        control.updated_by = request.user
+        control.save(update_fields=[*changes.keys(), "updated_by", "updated_at"])
+        current = {
+            "shadow_mode": control.shadow_mode,
+            "pause_new_entries": control.pause_new_entries,
+            "emergency_kill_switch": control.emergency_kill_switch,
+        }
+        if previous != current:
+            ExecutionControlEvent.objects.create(
+                control=control, changed_by=request.user,
+                previous_state=previous, new_state=current, reason=reason,
+            )
+    return JsonResponse({"status": "saved", "controls": current, "updated_at": control.updated_at.isoformat()})
 
 
 def _discover_symbol(request, account=None):

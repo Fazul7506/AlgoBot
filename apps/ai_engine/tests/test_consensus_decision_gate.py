@@ -28,6 +28,12 @@ class ConsensusDecisionGateTests(SimpleTestCase):
         self.assertTrue(approved)
         self.assertIn("gates approved", reason)
 
+    def test_blocks_a_champion_with_measured_calibration_drift(self):
+        self.prediction.payload["model_drift_status"] = "degraded"
+        approved, reason = ConsensusDecisionGate().validate(self.prediction, "BUY")
+        self.assertFalse(approved)
+        self.assertIn("drift is degraded", reason)
+
     def test_blocks_missing_or_unhealthy_market_data(self):
         self.prediction.payload["data_quality"] = {"healthy": False}
         approved, reason = ConsensusDecisionGate().validate(self.prediction, "BUY")

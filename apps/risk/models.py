@@ -61,3 +61,38 @@ class DrawdownHistory(models.Model):
     drawdown_percent = models.DecimalField(max_digits=10, decimal_places=6, default=0)
     timestamp = models.DateTimeField(auto_now_add=True)
     class Meta: ordering = ['-timestamp']
+
+
+class ExecutionControl(models.Model):
+    """Persisted singleton operator controls enforced at every order boundary."""
+    singleton_key = models.CharField(max_length=24, unique=True, default="global")
+    shadow_mode = models.BooleanField(default=True)
+    pause_new_entries = models.BooleanField(default=False)
+    emergency_kill_switch = models.BooleanField(default=False)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name="updated_execution_controls",
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Execution control"
+
+    @classmethod
+    def global_control(cls):
+        control, _ = cls.objects.get_or_create(singleton_key="global")
+        return control
+
+
+class ExecutionControlEvent(models.Model):
+    """Immutable operator audit record for execution-control changes."""
+    control = models.ForeignKey(ExecutionControl, on_delete=models.PROTECT, related_name="events")
+    changed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="execution_control_events")
+    previous_state = models.JSONField(default=dict)
+    new_state = models.JSONField(default=dict)
+    reason = models.CharField(max_length=500, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["control", "-created_at"])]

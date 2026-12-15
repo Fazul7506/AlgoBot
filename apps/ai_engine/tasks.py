@@ -1,4 +1,5 @@
 from datetime import timedelta
+import math
 
 from django.utils import timezone
 
@@ -149,7 +150,45 @@ def scan_anomalies(symbol, features):
 
 @app.task
 def compare_champion_challenger():
-    return {"status": "compared"}
+    """Compare persisted champions with active challengers; never auto-promote."""
+    from collections import defaultdict
+    from .models import AIModel
+
+    grouped = defaultdict(list)
+    for model in AIModel.objects.filter(status__in=("champion", "active", "experimental")).order_by("-created_at"):
+        parts = str(model.name or "").rsplit("-", 2)
+        if len(parts) != 3:
+            continue
+        symbol, timeframe, _algorithm = parts
+        try:
+            score = float((model.metadata or {}).get("validation", {})["promotion_score"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if math.isfinite(score):
+            grouped[(symbol, timeframe)].append((model, score))
+
+    comparisons = []
+    for (symbol, timeframe), candidates in sorted(grouped.items()):
+        champions = [item for item in candidates if item[0].status == "champion"]
+        challengers = [item for item in candidates if item[0].status in {"active", "experimental"}]
+        if not champions or not challengers:
+            continue
+        champion = max(champions, key=lambda item: item[1])
+        challenger = max(challengers, key=lambda item: item[1])
+        comparisons.append({
+            "symbol": symbol, "timeframe": timeframe,
+            "champion_id": champion[0].pk, "champion_version": champion[0].version,
+            "champion_score": champion[1], "challenger_id": challenger[0].pk,
+            "challenger_version": challenger[0].version, "challenger_score": challenger[1],
+            "score_delta": challenger[1] - champion[1],
+            "challenger_outperforms": challenger[1] > champion[1],
+            "promotion_performed": False,
+        })
+    return {
+        "status": "compared" if comparisons else "no_comparable_models",
+        "comparisons": comparisons,
+        "promotion_policy": "shadow_comparison_only_operator_review_required",
+    }
 
 
 @app.task
@@ -246,38 +285,84 @@ def process_closed_candle(symbol, timeframe="1m", epoch=None):
 
 
 @app.task
-def check_model_degradation():
-    """Report degraded models; retraining is always an explicit user action."""
+def check_model_degradation(minimum_samples=30, batch_size=2000):
+    """Measure rolling accuracy and Brier drift against each model's held-out baseline."""
     import logging
+    import math
     from collections import defaultdict
+    from django.db import transaction
+    from .models import AIModel
 
     logger = logging.getLogger(__name__)
     outcomes = PredictionOutcome.objects.filter(
         resolved_at__isnull=False, correct__isnull=False,
-    ).select_related("prediction").order_by("-resolved_at")[:1000]
+    ).select_related("prediction").order_by("-resolved_at")[:max(1, min(int(batch_size), 10000))]
     grouped = defaultdict(list)
     for outcome in outcomes:
-        payload = outcome.prediction.payload or {}
-        model_id = payload.get("model_id")
-        model_version = payload.get("model_version")
+        prediction = outcome.prediction
+        payload = prediction.payload or {}
+        model_id, model_version = payload.get("model_id"), payload.get("model_version")
         if model_id is None or not model_version:
             continue
-        key = (outcome.prediction.symbol, outcome.prediction.timeframe, str(model_id), str(model_version))
-        grouped[key].append(bool(outcome.correct))
-
-    degraded = []
-    for (symbol, timeframe, model_id, model_version), values in grouped.items():
-        if len(values) < 30:
+        probability = float(prediction.probability or 0.0)
+        if not math.isfinite(probability) or not 0.0 <= probability <= 1.0:
             continue
-        accuracy = sum(values) / len(values)
-        if accuracy >= 0.48:
+        actual_direction = str(outcome.actual_direction or "").upper()
+        if actual_direction not in {"UP", "BUY", "LONG", "DOWN", "SELL", "SHORT"}:
             continue
-        degraded.append({
-            "symbol": symbol, "timeframe": timeframe, "model_id": model_id,
-            "model_version": model_version, "sample_size": len(values), "accuracy": accuracy,
+        actual_up = actual_direction in {"UP", "BUY", "LONG"}
+        # Prediction.probability is the ensemble's probability for class 1 (UP),
+        # not confidence in whichever direction happened to be selected.
+        grouped[(str(model_id), str(model_version))].append({
+            "correct": bool(outcome.correct),
+            "brier": (probability - float(actual_up)) ** 2,
         })
-        logger.warning("ai.model_degradation_detected", extra=degraded[-1])
-    return {"status": "checked", "models_with_degradation": len(degraded), "degraded": degraded, "automatic_retraining": False}
+
+    measured, degraded = [], []
+    for (model_id, model_version), rows in grouped.items():
+        if len(rows) < max(1, int(minimum_samples)):
+            continue
+        try:
+            model = AIModel.objects.get(pk=int(model_id), version=model_version)
+        except (AIModel.DoesNotExist, TypeError, ValueError):
+            continue
+        accuracy = sum(row["correct"] for row in rows) / len(rows)
+        brier = sum(row["brier"] for row in rows) / len(rows)
+        metadata = dict(model.metadata or {})
+        baseline = dict(metadata.get("validation") or {})
+        try:
+            baseline_brier, baseline_accuracy = float(baseline["brier_score"]), float(baseline["accuracy"])
+            baseline_available = math.isfinite(baseline_brier) and math.isfinite(baseline_accuracy)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            baseline_brier = baseline_accuracy = None
+            baseline_available = False
+        if baseline_available:
+            brier_delta, accuracy_delta = brier - baseline_brier, accuracy - baseline_accuracy
+            drift_status = "degraded" if brier_delta >= 0.05 or accuracy_delta <= -0.10 else "stable"
+        else:
+            brier_delta = accuracy_delta = None
+            drift_status = "not_measured"
+        drift = {
+            "status": drift_status, "sample_size": len(rows),
+            "measured_accuracy": round(accuracy, 6), "measured_brier_score": round(brier, 6),
+            "baseline_accuracy": baseline_accuracy, "baseline_brier_score": baseline_brier,
+            "accuracy_delta": round(accuracy_delta, 6) if accuracy_delta is not None else None,
+            "brier_delta": round(brier_delta, 6) if brier_delta is not None else None,
+            "checked_at": timezone.now().isoformat(),
+            "source": "resolved_broker_market_prediction_outcomes",
+        }
+        metadata["drift_status"], metadata["drift_measurement"] = drift_status, drift
+        with transaction.atomic():
+            AIModel.objects.filter(pk=model.pk, version=model_version).update(metadata=metadata)
+        measured.append({"model_id": model.pk, "model_version": model.version, **drift})
+        if drift_status == "degraded":
+            degraded.append(measured[-1])
+            logger.warning("ai.model_calibration_drift_detected", extra=measured[-1])
+    return {
+        "status": "checked", "models_measured": len(measured),
+        "models_with_degradation": len(degraded), "measurements": measured,
+        "degraded": degraded, "automatic_retraining": False, "automatic_promotion": False,
+    }
 
 
 @app.task(bind=True, name="apps.ai_engine.tasks.run_manual_training")

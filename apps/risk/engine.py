@@ -4,6 +4,8 @@ import time
 from .repositories import RiskRepository
 from .services import RiskService
 from .validator import RiskValidator
+from .models import ExecutionControl
+from .firewall import ExecutionRiskFirewall
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +37,24 @@ class RiskEngine:
         score = RiskService().score(**self._score_context(context))
         try:
             RiskValidator().validate_order(order)
-            routing = getattr(order, 'routing_context', {}) or {}
+            control = ExecutionControl.global_control()
+            validation_context = getattr(order, "validation_context", {}) or {}
+            routing_context = getattr(order, "routing_context", {}) or {}
+            execution_mode = str(
+                validation_context.get("execution_mode")
+                or routing_context.get("execution_mode")
+                or "manual_command"
+            )
+            if control.emergency_kill_switch:
+                raise PermissionError("Emergency kill switch is active; all new entries are blocked")
+            if control.pause_new_entries:
+                raise PermissionError("New entries are paused by the operator")
+            if control.shadow_mode and execution_mode == "strategy_auto":
+                raise PermissionError("Shadow mode is active; AI-assisted orders are non-executable")
+            firewall_reasons = ExecutionRiskFirewall().evaluate(order)
+            if firewall_reasons:
+                raise PermissionError("Execution risk firewall blocked entry: " + ", ".join(firewall_reasons))
+            routing = routing_context
             ai = routing.get('ai_consensus') or routing.get('ai_decision') or {}
             if ai:
                 decision = str(ai.get('decision') or ai.get('recommendation') or '').upper()

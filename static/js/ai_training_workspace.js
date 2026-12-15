@@ -48,6 +48,7 @@
   // observations. It never derives prices, confidence, spreads or regimes.
   const missionPanel = page.querySelector('[data-mission-control]');
   const missionUrl = page.dataset.missionControlUrl;
+  const controlUrl = page.dataset.controlUrl;
   if (missionPanel && missionUrl) {
     const cell = (row, value, className) => {
       const td = document.createElement('td');
@@ -61,6 +62,54 @@
       const node = missionPanel.querySelector(selector);
       if (node) node.textContent = value === null || value === undefined ? '—' : String(value);
     };
+    const controlInputs = [...missionPanel.querySelectorAll('[data-control]')];
+    const controlsStatus = missionPanel.querySelector('[data-mc-controls-status]');
+    const reasonInput = missionPanel.querySelector('[data-control-reason]');
+    const renderControls = controls => {
+      controlInputs.forEach(input => {
+        if (Object.prototype.hasOwnProperty.call(controls || {}, input.dataset.control)) {
+          input.checked = Boolean(controls[input.dataset.control]);
+        }
+      });
+      if (controlsStatus) {
+        const active = [];
+        if (controls?.shadow_mode) active.push('Shadow mode');
+        if (controls?.pause_new_entries) active.push('Entries paused');
+        if (controls?.emergency_kill_switch) active.push('Emergency stop active');
+        controlsStatus.textContent = active.length ? active.join(' · ') : 'Normal operator state';
+      }
+    };
+    const csrfToken = () => {
+      const match = document.cookie.match(/(?:^|; )csrftoken=([^;]+)/);
+      return match ? decodeURIComponent(match[1]) : '';
+    };
+    controlInputs.forEach(input => input.addEventListener('change', async () => {
+      if (!controlUrl) return;
+      const key = input.dataset.control;
+      const desired = input.checked;
+      if (key === 'emergency_kill_switch' && desired && !window.confirm('Enable the emergency kill switch? All new orders will be blocked. Existing broker contracts will remain open.')) {
+        input.checked = false;
+        return;
+      }
+      controlInputs.forEach(item => { item.disabled = true; });
+      if (controlsStatus) controlsStatus.textContent = 'Saving server-side control…';
+      try {
+        const response = await fetch(controlUrl, {
+          method: 'POST', credentials: 'same-origin',
+          headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrfToken(), Accept: 'application/json'},
+          body: JSON.stringify({controls: {[key]: desired}, reason: reasonInput?.value || ''})
+        });
+        const result = await response.json();
+        if (!response.ok || result.status !== 'saved') throw new Error(result.detail || 'Control update failed');
+        renderControls(result.controls);
+        if (controlsStatus) controlsStatus.textContent = 'Saved and enforced by the server';
+      } catch (error) {
+        input.checked = !desired;
+        if (controlsStatus) controlsStatus.textContent = error.message || 'Control update failed; previous state retained';
+      } finally {
+        controlInputs.forEach(item => { item.disabled = false; });
+      }
+    }));
     let missionTimer = null;
     const refreshMission = async () => {
       try {
@@ -71,6 +120,7 @@
         setMetric('[data-mc-live]', snapshot.live_count);
         setMetric('[data-mc-stale]', snapshot.stale_count);
         setMetric('[data-mc-missing]', snapshot.no_tick_count);
+        renderControls(snapshot.execution_controls || {});
         if (marketsNode) {
           const fragment = document.createDocumentFragment();
           (snapshot.markets || []).forEach((market) => {

@@ -206,6 +206,10 @@ class PredictionService:
             status="champion",
         ).order_by("-created_at").first()
         effective_champion = champion if int(raw.get("models_used", 0) or 0) > 0 else None
+        champion_drift = (
+            str((effective_champion.metadata or {}).get("drift_status") or "not_measured")
+            if effective_champion else "not_measured"
+        )
         return Prediction.objects.create(
             user=user,
             symbol=symbol,timeframe=timeframe,prediction=raw['direction'],probability=raw['probability'],
@@ -216,6 +220,7 @@ class PredictionService:
                 'model_id': effective_champion.pk if effective_champion else None,
                 'model_version': effective_champion.version if effective_champion else None,
                 'model_algorithm': effective_champion.algorithm if effective_champion else None,
+                'model_drift_status': champion_drift,
                 'evaluation_horizon_candles': 1,
                 'source':raw.get('source'),'data_quality':data_quality,'market_regime':market_regime,'anomaly_check':anomaly_check,'consensus':consensus,'feature_set':model_features,'expected_return_available':bool(raw.get('expected_return_available',False)),'expected_return_source':raw.get('expected_return_source','not_estimated_by_direction_classifier'),
                 'price_action':{k:feats.get(k) for k in FEATURE_NAMES},
@@ -285,7 +290,10 @@ class ConsensusDecisionGate:
         data_quality = payload.get("data_quality") or {}
         market_regime = payload.get("market_regime") or {}
         anomaly_check = payload.get("anomaly_check") or {}
+        model_drift_status = str(payload.get("model_drift_status") or "not_measured").lower()
 
+        if model_drift_status == "degraded":
+            return False, "Champion model calibration/performance drift is degraded; AI execution is paused"
         if decision not in {"BUY", "SELL"}:
             return False, "Ensemble consensus is not actionable"
         if confidence < self.MIN_CONFIDENCE:
