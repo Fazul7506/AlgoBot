@@ -171,15 +171,16 @@ def compare_champion_challenger():
         if len(parts) != 3:
             continue
         symbol, timeframe, _algorithm = parts
+        target_head = str((model.metadata or {}).get("target_head") or "triple_barrier_consensus")
         try:
             score = float((model.metadata or {}).get("validation", {})["promotion_score"])
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
         if math.isfinite(score):
-            grouped[(symbol, timeframe)].append((model, score))
+            grouped[(symbol, timeframe, target_head)].append((model, score))
 
     comparisons = []
-    for (symbol, timeframe), candidates in sorted(grouped.items()):
+    for (symbol, timeframe, target_head), candidates in sorted(grouped.items()):
         champions = [item for item in candidates if item[0].status == "champion"]
         challengers = [item for item in candidates if item[0].status in {"active", "experimental"}]
         if not champions or not challengers:
@@ -187,7 +188,7 @@ def compare_champion_challenger():
         champion = max(champions, key=lambda item: item[1])
         challenger = max(challengers, key=lambda item: item[1])
         comparisons.append({
-            "symbol": symbol, "timeframe": timeframe,
+            "symbol": symbol, "timeframe": timeframe, "target_head": target_head,
             "champion_id": champion[0].pk, "champion_version": champion[0].version,
             "champion_score": champion[1], "challenger_id": challenger[0].pk,
             "challenger_version": challenger[0].version, "challenger_score": challenger[1],

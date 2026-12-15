@@ -38,6 +38,22 @@ class IndependentPredictionHeadTests(TestCase):
         self.assertIsNone(result["prediction_heads"]["short_horizon_reversal_probability"]["direction"])
         self.assertTrue(all(item["advisory_only"] for item in result["prediction_heads"].values()))
 
+    def test_global_model_registry_never_selects_an_advisory_head_as_primary(self):
+        from apps.ai_engine.models import AIModel
+        from apps.ai_engine.services import ModelRegistry
+
+        primary = AIModel.objects.create(
+            name="R_100-1m-random_forest", version="primary-1",
+            algorithm="random_forest", framework="scikit-learn", status="champion",
+            accuracy=0.62, metadata={"validation": {"promotion_score": 0.1}},
+        )
+        AIModel.objects.create(
+            name="R_100-1m-rf", version="head-2", algorithm="rf",
+            framework="scikit-learn", status="champion", accuracy=0.99,
+            metadata={"target_head": "next_tick_direction", "execution_eligible": False},
+        )
+        self.assertEqual(ModelRegistry().champion().pk, primary.pk)
+
     def test_head_only_registry_loads_without_a_primary_consensus_champion(self):
         import tempfile
         from unittest.mock import patch
@@ -45,7 +61,7 @@ class IndependentPredictionHeadTests(TestCase):
         from apps.ai_engine.models import AIModel
 
         model = AIModel.objects.create(
-            name="R_100-1m-next_candle_direction-rf", version="head-1",
+            name="R_100-1m-rf", version="head-1",
             algorithm="rf", framework="scikit-learn", status="champion",
             metadata={"target_head": "next_candle_direction", "artifact": "stored-head-artifact", "execution_eligible": False},
         )

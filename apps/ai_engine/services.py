@@ -52,8 +52,8 @@ class FeatureStoreService:
         obj=FeatureVector.objects.filter(symbol=symbol,timeframe=timeframe).order_by('-id').first(); return obj.features if obj else {}
 
 class ModelRegistry:
-    def active(self):return AIModel.objects.filter(status__in=['active','champion']).order_by('-accuracy','-created_at')
-    def champion(self):return AIModel.objects.filter(status='champion').order_by('-accuracy').first() or self.active().first()
+    def active(self):return AIModel.objects.filter(status__in=['active','champion'],metadata__target_head__isnull=True).order_by('-accuracy','-created_at')
+    def champion(self):return AIModel.objects.filter(status='champion',metadata__target_head__isnull=True).order_by('-accuracy').first() or self.active().first()
     def register(self,**kw):
         model=AIModel.objects.create(**kw); ModelVersion.objects.create(model=model,version=model.version,hyperparameters=kw.get('metadata',{})); return model
 
@@ -204,6 +204,7 @@ class PredictionService:
         champion = AIModel.objects.filter(
             name__startswith=f"{symbol}-{normalized_timeframe}-",
             status="champion",
+            metadata__target_head__isnull=True,
         ).order_by("-created_at").first()
         effective_champion = champion if int(raw.get("models_used", 0) or 0) > 0 else None
         champion_drift = (

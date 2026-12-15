@@ -354,7 +354,8 @@ class MarketModelTrainer:
                 }
                 stored = upload_model_artifacts(artifact_path, metadata, f"{symbol}_{timeframe}_{head}_{version}")
                 previous = AIModel.objects.filter(
-                    name__startswith=f"{symbol}-{timeframe}-{head}-", status="champion"
+                    name__startswith=f"{symbol}-{timeframe}-", status="champion",
+                    metadata__target_head=head,
                 ).order_by("-created_at").first()
                 previous_brier = float(((previous.metadata or {}).get("validation") or {}).get("brier_score", float("inf"))) if previous else float("inf")
                 promoted = (
@@ -365,7 +366,7 @@ class MarketModelTrainer:
                     previous.status = "active"
                     previous.save(update_fields=["status"])
                 model = AIModel.objects.create(
-                    name=f"{symbol}-{timeframe}-{head}-rf", version=version,
+                    name=f"{symbol}-{timeframe}-rf", version=version,
                     algorithm="rf", framework="scikit-learn",
                     status="champion" if promoted else "active",
                     accuracy=metrics["accuracy"], precision=0, recall=0,
@@ -406,11 +407,11 @@ def rollback_champion_model(symbol: str, timeframe: str = "M1") -> dict[str, Any
     prefix = f"{symbol}-{timeframe}-"
     with transaction.atomic():
         current = AIModel.objects.select_for_update().filter(
-            name__startswith=prefix, status="champion"
+            name__startswith=prefix, status="champion", metadata__target_head__isnull=True,
         ).order_by("-created_at").first()
         candidates = list(
             AIModel.objects.select_for_update().filter(
-                name__startswith=prefix, status="active"
+                name__startswith=prefix, status="active", metadata__target_head__isnull=True,
             ).order_by("-created_at")
         )
         safe_candidates = []
