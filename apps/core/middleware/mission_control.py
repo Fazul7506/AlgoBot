@@ -41,7 +41,19 @@ class ExpectedRequestNoiseFilter(logging.Filter):
         status_code = getattr(record, "status_code", None)
         if status_code == 401 and str(path).rstrip("/") == "/api/auth/browser-token":
             return False
-        if status_code == 404 and _known_reconnaissance_path(path):
+        if status_code == 404 and (
+            _known_reconnaissance_path(path)
+            or (str(path).startswith("/static/") and "?v=" in str(path).lower())
+            or str(path).lower().startswith((
+                "/https:/fonts.googleapis.com/",
+                "/https:/fonts.gstatic.com/",
+            ))
+            or str(path) == "/#app-content"
+        ):
+            # These are malformed crawler URLs, not valid static requests:
+            # query delimiters and URL fragments have been percent-encoded into
+            # the path, or an external font URL has lost one slash. A genuine
+            # missing static file without these signatures remains WARNING.
             record.levelno = logging.INFO
             record.levelname = "INFO"
         return True
