@@ -44,4 +44,80 @@
   };
   poll();
   window.addEventListener('pagehide', () => { if (timer) window.clearTimeout(timer); }, { once: true });
+  // The mission-control matrix is a read-only projection of persisted broker
+  // observations. It never derives prices, confidence, spreads or regimes.
+  const missionPanel = page.querySelector('[data-mission-control]');
+  const missionUrl = page.dataset.missionControlUrl;
+  if (missionPanel && missionUrl) {
+    const cell = (row, value, className) => {
+      const td = document.createElement('td');
+      td.textContent = value === null || value === undefined || value === '' ? '—' : String(value);
+      if (className) td.className = className;
+      row.appendChild(td);
+    };
+    const marketsNode = missionPanel.querySelector('[data-mc-markets]');
+    const modelsNode = missionPanel.querySelector('[data-mc-models]');
+    const setMetric = (selector, value) => {
+      const node = missionPanel.querySelector(selector);
+      if (node) node.textContent = value === null || value === undefined ? '—' : String(value);
+    };
+    let missionTimer = null;
+    const refreshMission = async () => {
+      try {
+        const response = await fetch(missionUrl, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+        if (!response.ok) throw new Error(`Mission control returned ${response.status}`);
+        const snapshot = await response.json();
+        setMetric('[data-mc-total]', snapshot.market_count);
+        setMetric('[data-mc-live]', snapshot.live_count);
+        setMetric('[data-mc-stale]', snapshot.stale_count);
+        setMetric('[data-mc-missing]', snapshot.no_tick_count);
+        if (marketsNode) {
+          const fragment = document.createDocumentFragment();
+          (snapshot.markets || []).forEach((market) => {
+            const tr = document.createElement('tr');
+            cell(tr, market.symbol);
+            const stateClass = market.feed_state === 'LIVE' ? 'ai-mission-feed is-live' : market.feed_state === 'STALE' ? 'ai-mission-feed is-stale' : 'ai-mission-feed is-missing';
+            cell(tr, market.feed_state, stateClass);
+            cell(tr, market.last_price);
+            cell(tr, market.tick_velocity_per_minute);
+            cell(tr, market.spread === null ? 'Unavailable' : market.spread);
+            cell(tr, market.prediction);
+            cell(tr, market.prediction_confidence === null ? null : `${market.prediction_confidence}%`);
+            cell(tr, market.regime);
+            cell(tr, market.anomaly ? `${market.anomaly} (${market.anomaly_score})` : 'None recorded');
+            fragment.appendChild(tr);
+          });
+          marketsNode.replaceChildren(fragment);
+          if (!snapshot.markets?.length) {
+            const tr = document.createElement('tr');
+            cell(tr, 'No active tradable instruments in the canonical broker catalogue.');
+            marketsNode.replaceChildren(tr);
+          }
+        }
+        if (modelsNode) {
+          const fragment = document.createDocumentFragment();
+          (snapshot.models || []).forEach((model) => {
+            const chip = document.createElement('span');
+            chip.className = 'ai-mission-model-chip';
+            const name = document.createElement('strong');
+            name.textContent = `${model.algorithm} · ${model.status}`;
+            const detail = document.createElement('small');
+            detail.textContent = `${model.accuracy}% registry accuracy · drift ${model.drift_status}`;
+            chip.append(name, detail);
+            fragment.appendChild(chip);
+          });
+          modelsNode.replaceChildren(fragment);
+          if (!snapshot.models?.length) modelsNode.textContent = 'No active or champion models are currently registered.';
+        }
+        const refreshLabel = missionPanel.querySelector('[data-mission-refresh]');
+        if (refreshLabel) refreshLabel.textContent = `Updated ${new Date(snapshot.generated_at).toLocaleTimeString()}`;
+      } catch (_) {
+        const refreshLabel = missionPanel.querySelector('[data-mission-refresh]');
+        if (refreshLabel) refreshLabel.textContent = 'Telemetry unavailable';
+      }
+      missionTimer = window.setTimeout(refreshMission, 5000);
+    };
+    refreshMission();
+    window.addEventListener('pagehide', () => { if (missionTimer) window.clearTimeout(missionTimer); }, { once: true });
+  }
 })();
