@@ -17,7 +17,7 @@ from rest_framework_simplejwt.views import TokenRefreshView
 from apps.core.google_auth import google_login_start, google_login_callback
 from apps.core.dashboard_api import DashboardViewSet
 from apps.market_data.web_views import market_catalogue
-from apps.ai_engine.views import ai_training_page, ai_training_status
+from apps.ai_engine.views import ai_training_page, ai_training_status, ai_mission_control_snapshot
 from apps.monitoring import views as monitoring_views
 from apps.market_data.signal_views import strategy_signals
 from apps.market_data.signals_workspace_api import signals_workspace_api
@@ -104,6 +104,7 @@ urlpatterns = [
     path("backtesting/", login_required(backtesting_page), name="backtesting_page"),
     path("predictions/", login_required(predictions_page), name="predictions_page"),
     path("ai-training/status/", ai_training_status, name="ai_training_status"),
+    path("ai-training/mission-control/", ai_mission_control_snapshot, name="ai_mission_control_snapshot"),
     path("ai-training/", ai_training_page, name="ai_training_page"),
     path("model-lab/", login_required(lambda request: render(request, "core/model_lab.html")), name="model_lab_page"),
     path("performance/", login_required(performance_center), name="performance_page"),
