@@ -20,6 +20,33 @@ class _ProbabilityModel:
 
 
 class IndependentPredictionHeadTests(TestCase):
+    def test_head_only_inference_surfaces_advisory_outputs_without_trade_decision(self):
+        from unittest.mock import patch
+        from apps.ai_engine.services import InferenceService
+
+        class HeadOnlyEnsemble:
+            models = {}
+            head_models = {"next_candle_direction": object()}
+
+            def predict(self, vector):
+                return {
+                    "models_used": 0,
+                    "prediction_heads": {
+                        "next_candle_direction": {
+                            "probability": 0.73, "direction": "UP", "advisory_only": True,
+                        },
+                    },
+                    "prediction_heads_available": ["next_candle_direction"],
+                }
+
+        with patch.object(InferenceService, "_trained_ensemble", return_value=HeadOnlyEnsemble()):
+            result = InferenceService().infer({}, symbol="R_100", timeframe="M1")
+        self.assertEqual(result["direction"], "AVOID")
+        self.assertEqual(result["models_used"], 0)
+        self.assertEqual(result["source"], "advisory_prediction_heads_only")
+        self.assertEqual(result["prediction_heads"]["next_candle_direction"]["probability"], 0.73)
+        self.assertEqual(result["consensus"]["decision"], "AVOID")
+
     def test_prediction_heads_are_returned_separately_from_trade_consensus(self):
         predictor = EnsemblePredictor.__new__(EnsemblePredictor)
         predictor.symbol = "R_100"

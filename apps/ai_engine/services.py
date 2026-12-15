@@ -67,11 +67,28 @@ class InferenceService:
         except Exception as exc:log.warning('AI ensemble unavailable',extra={'symbol':symbol,'error':str(exc)}); return None
     def infer(self,features,model=None,symbol=None,timeframe='M1'):
         ensemble=self._trained_ensemble(symbol,timeframe) if symbol else None
-        if ensemble and ensemble.models:
+        if ensemble and (ensemble.models or getattr(ensemble, "head_models", {})):
             try:
                 import numpy as np
                 vector=np.array([[_num(features.get(name,0.0)) for name in MODEL_FEATURE_NAMES]],dtype=float)
                 result=ensemble.predict(vector)
+                if not ensemble.models:
+                    # Independent heads may be available before the primary
+                    # triple-barrier model has enough validated events. Surface
+                    # those probabilities, but keep the trade decision at AVOID.
+                    return {
+                        'direction': 'AVOID', 'probability': 0.0,
+                        'expected_return': 0.0, 'risk_score': 1.0,
+                        'models_used': 0, 'model_types': [],
+                        'source': 'advisory_prediction_heads_only',
+                        'prediction_heads': result.get('prediction_heads', {}),
+                        'prediction_heads_available': result.get('prediction_heads_available', []),
+                        'consensus': {
+                            'decision': 'AVOID', 'probability': 0.0,
+                            'confidence': 0.0, 'models_used': 0,
+                            'reason': 'primary_triple_barrier_consensus_model_unavailable',
+                        },
+                    }
                 prob=float(result.get('probability',0))
                 confidence=float(result.get('confidence',prob*100))
                 agreement=float(result.get('agreement',0))
