@@ -53,3 +53,43 @@ class ExecutionSubmissionClaimTests(TestCase):
         existing, should_submit = ExecutionEngine._claim_for_submission(order.pk)
         self.assertFalse(should_submit)
         self.assertEqual(existing.pk, order.pk)
+
+class ExecutionReconciliationDecisionTapeTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(username="execution-reconcile-tape", password="test-password")
+        self.broker = Broker.objects.create(name="Deriv", broker_type="deriv", status="active")
+        self.account = BrokerAccount.objects.create(
+            user=self.user, broker=self.broker, account_id="CR-RECON-TAPE", currency="USD",
+            status="active", credentials={"account_type": "demo"},
+        )
+
+    def create_order(self, status=ORDER_STATUS_VALIDATED, validation_context=None):
+        return Order.objects.create(
+            user=self.user, broker_account=self.account, symbol="R_100",
+            direction="buy", stake=Decimal("1"), status=status,
+            validation_context=validation_context or {},
+        )
+
+    def test_authoritative_execution_reconciliation_is_added_to_decision_tape(self):
+        from apps.ai_engine.models import Prediction, SignalDecisionEvent
+        from apps.execution.reconciliation import reconcile_execution_event
+
+        prediction = Prediction.objects.create(
+            user=self.user, symbol="R_100", timeframe="M1", prediction="BUY",
+            probability=0.7, confidence=70, expected_return=0, risk_score=0.1,
+        )
+        order = self.create_order(
+            status=ORDER_STATUS_SENT,
+            validation_context={"ai_prediction_id": prediction.pk},
+        )
+        order.broker_reference = "contract-123"
+        order.save(update_fields=["broker_reference", "updated_at"])
+        reconcile_execution_event(
+            user=self.user,
+            event={"contract_id": "contract-123", "status": "open", "buy_price": "1.0", "bid_price": "1.1", "profit": "0.1"},
+        )
+        event = SignalDecisionEvent.objects.get(
+            event_type="execution_reconciliation", execution_order_id=str(order.pk),
+        )
+        self.assertEqual(event.correlation_id, f"prediction:{prediction.pk}")
+        self.assertEqual(event.status, "reconciled")

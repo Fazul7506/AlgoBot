@@ -75,4 +75,23 @@ def reconcile_execution_event(*, user, event: dict[str, Any]):
         except (InvalidOperation, TypeError, ValueError):
             pass
     order.save(update_fields=["broker_reference", "broker_response", "symbol", "status", "price", "updated_at"])
+    try:
+        from apps.ai_engine.decision_tape import record_order_event
+        record_order_event(
+            order, "execution_reconciliation",
+            "unknown" if broker_status == "unknown" else "reconciled",
+            "Broker execution state reconciled against the canonical execution order",
+            payload={
+                "broker_status": broker_status,
+                "broker_contract_id": contract_id,
+                "broker_transaction_id": transaction_id,
+                "broker_profit": normalized["profit"],
+                "buy_price": normalized["buy_price"],
+                "bid_price": normalized["bid_price"],
+                "received_at": normalized["received_at"].isoformat(),
+            },
+        )
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("signal decision tape reconciliation event persistence failed", extra={"execution_order_id": order.pk})
     return order
