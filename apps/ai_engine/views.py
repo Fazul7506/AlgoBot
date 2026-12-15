@@ -313,6 +313,15 @@ def ai_training_status(request):
     })
 
 
+@user_passes_test(lambda user: user.is_authenticated and user.is_active and user.is_staff and user.is_superuser, login_url="/login/")
+@require_GET
+def ai_mission_control_snapshot(request):
+    """Return read-only, persisted market and model telemetry for administrators."""
+    from .mission_control import build_mission_control_snapshot
+
+    return JsonResponse(build_mission_control_snapshot(user=request.user))
+
+
 def _discover_symbol(request, account=None):
     """Resolve only symbols active for the selected broker's catalogue."""
     symbol = str(request.data.get("symbol") or "").strip()
