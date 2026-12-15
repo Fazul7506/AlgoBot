@@ -139,7 +139,7 @@ class StrategyExecutionService:
             return ""
         if epoch <= 0 or not getattr(config, "pk", None):
             return ""
-        return f"strategy-{config.pk}-{epoch}-{str(signal).lower()}"[:80]
+        return f"strategy-{config.pk}-{epoch}"[:80]
 
     def _auto_execute_if_allowed(self, config, result, market_data=None):
         """Execute only a strategy-produced trade signal; never a manual terminal order."""
