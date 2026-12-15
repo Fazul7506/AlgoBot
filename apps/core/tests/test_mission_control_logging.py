@@ -80,7 +80,7 @@ class ExpectedRequestNoiseFilterTests(SimpleTestCase):
             "/xmlrpc.php", "/application_default_credentials.json",
             "/credentials.json", "/secrets.json", "/env.txt",
             "/actuator/env", "/api/actuator/env", "/appsettings.Production.json",
-            "/config/config.js", "/.gitlab-ci.yml",
+            "/config/config.js", "/.gitlab-ci.yml", "/auth",
         ):
             with self.subTest(path=path):
                 record = self._record(404, path)
