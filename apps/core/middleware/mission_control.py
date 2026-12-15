@@ -10,6 +10,43 @@ SLOW_REQUEST_INFO_MS = 1000
 SLOW_REQUEST_WARNING_MS = 5000
 _IGNORED_PREFIXES = ("/static/", "/media/", "/health/", "/api/monitoring/mission-events/")
 _IGNORED_PATHS = {"/favicon.ico"}
+_RECONNAISSANCE_PATHS = (
+    re.compile(r"^(?:[^/]+/)*(?:\.|%2e)env(?:\.[^/]*)?$", re.IGNORECASE),
+    re.compile(
+        r"^(?:[^/]+/)*(?:\.aws/credentials|\.git/config|\.docker/\.env|"
+        r"\.cursor/mcp\.json|\.claude/settings\.local\.json|"
+        r"wp-includes/wlwmanifest\.xml|xmlrpc\.php|actuator/env|config/config\.js)$",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^(?:[^/]+/)*(?:application_default_credentials|credentials|"
+        r"secrets|appsettings(?:\.[^/]*)?)\.json$",
+        re.IGNORECASE,
+    ),
+    re.compile(r"^(?:[^/]+/)*(?:env\.txt|\.gitlab-ci\.yml|robots\.txt)$", re.IGNORECASE),
+)
+
+
+def _known_reconnaissance_path(path):
+    normalized = str(path or "").lstrip("/")
+    return any(pattern.fullmatch(normalized) for pattern in _RECONNAISSANCE_PATHS)
+
+
+class ExpectedRequestNoiseFilter(logging.Filter):
+    """Keep routine internet probes out of WARNING while retaining real failures."""
+
+    def filter(self, record):
+        request = getattr(record, "request", None)
+        path = getattr(request, "path_info", None) or getattr(request, "path", "")
+        status_code = getattr(record, "status_code", None)
+        if status_code == 401 and str(path).rstrip("/") == "/api/auth/browser-token":
+            return False
+        if status_code == 404 and _known_reconnaissance_path(path):
+            record.levelno = logging.INFO
+            record.levelname = "INFO"
+        return True
+
+
 _SECRET = re.compile(r"(?i)(authorization|access[_-]?token|refresh[_-]?token|password|client[_-]?secret|api[_-]?key|secret)(\s*[:=]\s*)(?:bearer\s+)?[^\s,;]+")
 
 
@@ -37,7 +74,17 @@ class MissionControlRequestLoggingMiddleware:
         response = self.get_response(request)
         path = getattr(request, "path_info", "/")
         status_code = int(getattr(response, "status_code", 500) or 500)
-        if status_code != 404 and path not in _IGNORED_PATHS and not path.startswith(_IGNORED_PREFIXES):
+        expected_anonymous_token_401 = (
+            status_code == 401
+            and path.rstrip("/") == "/api/auth/browser-token"
+            and not bool(getattr(getattr(request, "user", None), "is_authenticated", False))
+        )
+        if (
+            status_code != 404
+            and not expected_anonymous_token_401
+            and path not in _IGNORED_PATHS
+            and not path.startswith(_IGNORED_PREFIXES)
+        ):
             elapsed_ms = round((time.perf_counter() - request._mission_control_started) * 1000, 2)
             is_slow = elapsed_ms >= SLOW_REQUEST_INFO_MS
             if status_code >= 400 or is_slow:
