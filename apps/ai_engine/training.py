@@ -73,6 +73,40 @@ def _atomic_dump(model: Any, path: Path) -> None:
             tmp.unlink()
 
 
+def _feature_drift_baseline(X: np.ndarray) -> dict[str, Any]:
+    """Persist training-time feature distributions for later population-drift checks."""
+    values = np.asarray(X, dtype=np.float64)
+    if values.ndim != 2 or values.shape[1] != len(FEATURES):
+        raise ValueError("Training feature matrix does not match the canonical feature contract")
+    distributions = {}
+    for index, name in enumerate(FEATURES):
+        column = values[:, index]
+        column = column[np.isfinite(column)]
+        if len(column) < 30:
+            continue
+        edges = np.unique(np.quantile(column, np.linspace(0.0, 1.0, 11)))
+        if len(edges) < 2:
+            spread = max(abs(float(edges[0])) * 1e-6, 1e-9)
+            edges = np.asarray([float(edges[0]) - spread, float(edges[0]) + spread])
+        counts, edges = np.histogram(column, bins=edges)
+        total = int(counts.sum())
+        if total < 30:
+            continue
+        distributions[name] = {
+            "edges": [float(value) for value in edges],
+            "proportions": [float(value / total) for value in counts],
+            "mean": float(np.mean(column)),
+            "std": float(np.std(column)),
+            "sample_count": int(len(column)),
+        }
+    return {
+        "feature_names": list(distributions),
+        "sample_count": int(values.shape[0]),
+        "method": "training_decile_population_stability_index",
+        "distributions": distributions,
+    }
+
+
 def _candidate_factories():
     from sklearn.ensemble import RandomForestClassifier
     candidates = [("rf", lambda: RandomForestClassifier(n_estimators=300, max_depth=10, min_samples_leaf=3, random_state=42, n_jobs=-1, class_weight="balanced"))]
@@ -159,6 +193,7 @@ class MarketModelTrainer:
             model_metadata = {
                 "features": list(FEATURES),
                 "feature_schema": schema_document(FEATURES),
+                "feature_drift_baseline": _feature_drift_baseline(X),
                 "validation": metrics,
                 "dataset": dataset.metadata,
                 "knowledge_source": "canonical_market_data_and_prediction_outcomes",

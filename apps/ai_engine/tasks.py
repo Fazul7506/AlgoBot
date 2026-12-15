@@ -9,6 +9,17 @@ from apps.market_data.constants import TIMEFRAMES
 from apps.market_data.research_data import ResearchDataService
 from .data_pipeline import AIDataPipeline
 from .models import Prediction, PredictionOutcome
+def _combined_drift_status(*statuses):
+    normalized = {str(value or "not_measured").lower() for value in statuses}
+    if "degraded" in normalized:
+        return "degraded"
+    if "warning" in normalized:
+        return "warning"
+    if "stable" in normalized:
+        return "stable"
+    return "not_measured"
+
+
 from .services import (
     AnomalyDetectionService,
     EnsembleService,
@@ -351,7 +362,9 @@ def check_model_degradation(minimum_samples=30, batch_size=2000):
             "checked_at": timezone.now().isoformat(),
             "source": "resolved_broker_market_prediction_outcomes",
         }
-        metadata["drift_status"], metadata["drift_measurement"] = drift_status, drift
+        feature_status = str(metadata.get("feature_drift_status") or "not_measured")
+        overall_status = _combined_drift_status(drift_status, feature_status)
+        metadata["drift_status"], metadata["drift_measurement"] = overall_status, drift
         with transaction.atomic():
             AIModel.objects.filter(pk=model.pk, version=model_version).update(metadata=metadata)
         measured.append({"model_id": model.pk, "model_version": model.version, **drift})
@@ -362,6 +375,86 @@ def check_model_degradation(minimum_samples=30, batch_size=2000):
         "status": "checked", "models_measured": len(measured),
         "models_with_degradation": len(degraded), "measurements": measured,
         "degraded": degraded, "automatic_retraining": False, "automatic_promotion": False,
+    }
+
+
+@app.task
+def check_feature_drift(minimum_samples=30, batch_size=500):
+    """Compare recent point-in-time feature populations with each champion's training distribution."""
+    import logging
+    import math
+    import numpy as np
+    from .models import AIModel, Prediction
+    from .training_dataset import _timeframe_storage_aliases
+
+    logger = logging.getLogger(__name__)
+    measurements = []
+    models = AIModel.objects.filter(status__in=("champion", "active")).order_by("-created_at")
+    for model in models.iterator():
+        parts = str(model.name or "").rsplit("-", 2)
+        if len(parts) != 3:
+            continue
+        symbol, timeframe, _algorithm = parts
+        metadata = dict(model.metadata or {})
+        baseline = metadata.get("feature_drift_baseline") or {}
+        distributions = baseline.get("distributions") or {}
+        if not distributions:
+            continue
+        recent = list(
+            Prediction.objects.filter(
+                symbol=symbol, timeframe__in=_timeframe_storage_aliases(timeframe)
+            ).order_by("-created_at").values_list("payload", flat=True)[:max(1, min(int(batch_size), 2000))]
+        )
+        if len(recent) < max(1, int(minimum_samples)):
+            continue
+        scores = {}
+        for feature_name, reference in distributions.items():
+            try:
+                edges = np.asarray(reference["edges"], dtype=np.float64)
+                expected = np.asarray(reference["proportions"], dtype=np.float64)
+                values = np.asarray([
+                    float((payload.get("feature_values") or {})[feature_name])
+                    for payload in recent
+                    if feature_name in (payload.get("feature_values") or {})
+                    and math.isfinite(float((payload.get("feature_values") or {})[feature_name]))
+                ], dtype=np.float64)
+                if len(values) < max(1, int(minimum_samples)) or len(edges) != len(expected) + 1:
+                    continue
+                counts, _ = np.histogram(values, bins=edges)
+                actual = counts.astype(np.float64) / max(int(counts.sum()), 1)
+                epsilon = 1e-6
+                psi = float(np.sum((actual - expected) * np.log((actual + epsilon) / (expected + epsilon))))
+                if math.isfinite(psi):
+                    scores[feature_name] = psi
+            except (KeyError, TypeError, ValueError, OverflowError, FloatingPointError):
+                continue
+        if not scores:
+            continue
+        max_psi = max(scores.values())
+        mean_psi = sum(scores.values()) / len(scores)
+        feature_status = "degraded" if max_psi >= 0.25 else "warning" if max_psi >= 0.10 else "stable"
+        measurement = {
+            "status": feature_status,
+            "sample_size": len(recent),
+            "features_measured": len(scores),
+            "max_psi": round(max_psi, 6),
+            "mean_psi": round(mean_psi, 6),
+            "thresholds": {"warning": 0.10, "degraded": 0.25},
+            "checked_at": timezone.now().isoformat(),
+            "source": "persisted_point_in_time_prediction_features",
+        }
+        metadata["feature_drift_status"] = feature_status
+        metadata["feature_drift_measurement"] = measurement
+        outcome_status = str(metadata.get("drift_measurement", {}).get("status") or "not_measured")
+        metadata["drift_status"] = _combined_drift_status(feature_status, outcome_status)
+        AIModel.objects.filter(pk=model.pk, version=model.version).update(metadata=metadata)
+        measurements.append({"model_id": model.pk, "model_version": model.version, **measurement})
+        if feature_status == "degraded":
+            logger.warning("ai.feature_population_drift_detected", extra=measurements[-1])
+    return {
+        "status": "checked", "models_measured": len(measurements),
+        "degraded": [item for item in measurements if item["status"] == "degraded"],
+        "measurements": measurements,
     }
 
 

@@ -122,5 +122,6 @@ def _model_telemetry() -> list[dict]:
             "algorithm": model.algorithm, "name": model.name, "version": model.version,
             "status": model.status, "accuracy": round(float(model.accuracy) * 100, 2),
             "drift_status": str(drift) if drift else "not_measured",
+            "feature_drift_status": str(metadata.get("feature_drift_status") or "not_measured"),
         })
     return rows

@@ -71,6 +71,12 @@ app.conf.beat_schedule = {
         "schedule": crontab(minute=17, hour="*/6"),
         "options": {"queue": "celery", "expires": 21000},
     },
+    "ai-feature-population-drift-every-15-minutes": {
+        "task": "apps.ai_engine.tasks.check_feature_drift",
+        "schedule": crontab(minute="7,22,37,52"),
+        "kwargs": {"minimum_samples": 30, "batch_size": 500},
+        "options": {"queue": "celery", "expires": 840},
+    },
     "telegram-watchdog-every-minute": {
         "task": "apps.notifications.tasks.telegram_watchdog",
         "schedule": crontab(),
