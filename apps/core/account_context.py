@@ -1,9 +1,10 @@
 """"Authoritative authenticated-user broker account context.
 
 The server-side session is the only active-account authority for browser/API
-requests. Client storage, account-list order, and connected-account fallbacks are
-never interpreted as an active selection. Selection happens only through the
-authenticated account-select action after a verified provider snapshot.
+requests. Client storage and account-list order are never interpreted as an
+active selection. A missing selection is restored only when exactly one
+provider-connected account has a persisted authoritative snapshot; otherwise
+the authenticated account-select action remains required.
 """
 from rest_framework.authentication import SessionAuthentication
 
@@ -42,7 +43,31 @@ def _resolve_active_account(user, session=None, broker_type=None):
     # is_connection_eligible and a fresh authoritative snapshot.
     selected_id = session.get(SESSION_KEY) if session is not None else None
     if not selected_id:
-        return None
+        # Recover a lost browser selection only when there is exactly one
+        # provider-connected account with a persisted authoritative snapshot.
+        # Multiple connected accounts (for example Deriv DEMO and REAL) remain
+        # an explicit user choice; never pick by list order or preference.
+        if session is None:
+            return None
+        candidates = BrokerAccount.objects.filter(
+            user=user,
+            status="active",
+            broker__status="active",
+            connections__status="connected",
+            last_synced_at__isnull=False,
+        ).select_related("broker").distinct()
+        verified_candidates = list(candidates.order_by("id")[:2])
+        if len(verified_candidates) != 1:
+            return None
+        candidate = verified_candidates[0]
+        if broker_type and candidate.broker.broker_type != broker_type:
+            return None
+        if not candidate.is_connection_eligible or not _has_known_environment(candidate):
+            return None
+        session[SESSION_KEY] = candidate.pk
+        if hasattr(session, "modified"):
+            session.modified = True
+        return candidate
 
     qs = BrokerAccount.objects.filter(
         user=user,
