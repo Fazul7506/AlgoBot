@@ -49,7 +49,14 @@ class RiskEngine:
                 raise PermissionError("Emergency kill switch is active; all new entries are blocked")
             if control.pause_new_entries:
                 raise PermissionError("New entries are paused by the operator")
-            if control.shadow_mode and execution_mode == "strategy_auto":
+            ai_assisted = bool(
+                validation_context.get("ai_assisted")
+                or routing_context.get("ai_assisted")
+                or routing_context.get("ai_decision")
+                or routing_context.get("ai_consensus")
+                or routing_context.get("automation")
+            )
+            if control.shadow_mode and (execution_mode == "strategy_auto" or ai_assisted):
                 raise PermissionError("Shadow mode is active; AI-assisted orders are non-executable")
             firewall_reasons = ExecutionRiskFirewall().evaluate(order)
             if firewall_reasons:

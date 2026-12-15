@@ -35,6 +35,24 @@ class ExecutionControlRiskGateTests(SimpleTestCase):
         self.assertIn("Shadow mode", ai_assessment.rejection_reason)
         self.assertTrue(manual_assessment.approved)
 
+    def test_shadow_mode_blocks_ai_assisted_manual_workflow_too(self):
+        order = SimpleNamespace(
+            pk=1, direction="BUY", stake=Decimal("1"),
+            validation_context={},
+            routing_context={"ai_assisted": True},
+        )
+        control = SimpleNamespace(shadow_mode=True, pause_new_entries=False, emergency_kill_switch=False)
+        with (
+            patch("apps.risk.engine.ExecutionControl.global_control", return_value=control),
+            patch("apps.risk.engine.RiskValidator.validate_order"),
+            patch("apps.risk.engine.ExecutionRiskFirewall.evaluate", return_value=[]),
+            patch("apps.risk.engine.RiskService.score", return_value=0),
+            patch("apps.risk.engine.RiskRepository.assess", side_effect=lambda order, score, approved, reason, adjusted: SimpleNamespace(approved=approved, rejection_reason=reason)),
+        ):
+            assessment = RiskEngine().evaluate_order(order)
+        self.assertFalse(assessment.approved)
+        self.assertIn("Shadow mode", assessment.rejection_reason)
+
     def test_pause_new_entries_blocks_manual_and_ai_entries(self):
         for mode in ("manual_command", "strategy_auto"):
             assessment = self.evaluate(paused=True, mode=mode)
