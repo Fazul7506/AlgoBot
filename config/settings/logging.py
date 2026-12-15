@@ -19,17 +19,18 @@ LOGGING = {
     },
     "filters": {
         "sensitive_query": {"()": "apps.core.middleware.sensitive_query_log.SensitiveQueryLogFilter"},
+        "expected_request_noise": {"()": "apps.core.middleware.mission_control.ExpectedRequestNoiseFilter"},
     },
     "handlers": {
-        "console": {"level": "INFO", "class": "logging.StreamHandler", "formatter": "verbose", "filters": ["sensitive_query"]},
-        "mission_control_db": {"level": "INFO", "class": "apps.monitoring.logging_handlers.MissionControlDatabaseHandler"},
-        "django_file": {"level": "INFO", "class": "logging.handlers.RotatingFileHandler", "filters": ["sensitive_query"], "filename": LOG_DIR / "django.log", "maxBytes": 10485760, "backupCount": 10, "formatter": "json"},
+        "console": {"level": "INFO", "class": "logging.StreamHandler", "formatter": "verbose", "filters": ["sensitive_query", "expected_request_noise"]},
+        "mission_control_db": {"level": "INFO", "class": "apps.monitoring.logging_handlers.MissionControlDatabaseHandler", "filters": ["expected_request_noise"]},
+        "django_file": {"level": "INFO", "class": "logging.handlers.RotatingFileHandler", "filters": ["sensitive_query", "expected_request_noise"], "filename": LOG_DIR / "django.log", "maxBytes": 10485760, "backupCount": 10, "formatter": "json"},
         "oauth_file": {"level": "INFO", "class": "logging.handlers.RotatingFileHandler", "filters": ["sensitive_query"], "filename": LOG_DIR / "oauth.log", "maxBytes": 10485760, "backupCount": 10, "formatter": "json"},
         "broker_file": {"level": "INFO", "class": "logging.handlers.RotatingFileHandler", "filters": ["sensitive_query"], "filename": LOG_DIR / "broker.log", "maxBytes": 10485760, "backupCount": 10, "formatter": "json"},
         "trading_file": {"level": "INFO", "class": "logging.handlers.RotatingFileHandler", "filters": ["sensitive_query"], "filename": LOG_DIR / "trading.log", "maxBytes": 10485760, "backupCount": 10, "formatter": "json"},
         "websocket_file": {"level": "INFO", "class": "logging.handlers.RotatingFileHandler", "filters": ["sensitive_query"], "filename": LOG_DIR / "websocket.log", "maxBytes": 10485760, "backupCount": 10, "formatter": "json"},
         "monitoring_file": {"level": "INFO", "class": "logging.handlers.RotatingFileHandler", "filters": ["sensitive_query"], "filename": LOG_DIR / "monitoring.log", "maxBytes": 10485760, "backupCount": 10, "formatter": "json"},
-        "error_file": {"level": "ERROR", "class": "logging.handlers.RotatingFileHandler", "filters": ["sensitive_query"], "filename": LOG_DIR / "errors.log", "maxBytes": 10485760, "backupCount": 10, "formatter": "json"},
+        "error_file": {"level": "ERROR", "class": "logging.handlers.RotatingFileHandler", "filters": ["sensitive_query", "expected_request_noise"], "filename": LOG_DIR / "errors.log", "maxBytes": 10485760, "backupCount": 10, "formatter": "json"},
     },
     "root": {"handlers": ["console", "django_file", "error_file", "mission_control_db"], "level": "INFO"},
     "loggers": {
