@@ -3,6 +3,11 @@
 from django.db import migrations, models
 
 
+def migrate_legacy_task_logs(apps, schema_editor):
+    LogEntry = apps.get_model("monitoring", "LogEntry")
+    LogEntry.objects.filter(stream="celery").update(stream="background_jobs")
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -10,6 +15,7 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
+        migrations.RunPython(migrate_legacy_task_logs, migrations.RunPython.noop),
         migrations.AlterField(
             model_name='logentry',
             name='stream',
