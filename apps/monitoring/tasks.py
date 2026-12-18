@@ -3,7 +3,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 try:
-    from deriv_platform.celery import app
+    from apps.core.job_queue import app
 except Exception:
     logger.warning("Monitoring task Celery app import failed; falling back to synchronous task execution.", exc_info=True)
     app = None

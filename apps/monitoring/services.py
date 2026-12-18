@@ -211,7 +211,7 @@ class InfrastructureMonitoringService:
             "database": database, "redis": redis_status,
             "network": None, "bandwidth": None, "threads": None,
             "processes": None, "docker": None, "workers": None,
-            "celery": None, "gpu": None, "temperature": None,
+            "background_jobs": None, "gpu": None, "temperature": None,
         }
 class MetricsService:
     def record(self,metric_name,value,unit="",module="application",tags=None): return Metric.objects.create(metric_name=metric_name,value=value,unit=unit,module=module,tags=tags or {})
@@ -248,7 +248,7 @@ class NotificationService:
         logger.info("notification requested channel=%s title=%s target=%s",channel,title,target); return {"channel":channel,"title":title,"target":target,"delivered":False,"status":"queued_only","payload":payload or {}}
 class SelfHealingService:
     def execute(self,action,target,payload=None):
-        allowed={"restart_celery","reconnect_websocket","reconnect_broker","restart_service","flush_cache","clear_queues","retry_failed_tasks","restart_monitoring","reload_strategies","reload_ai_models"}
+        allowed={"reconnect_websocket","reconnect_broker","restart_service","flush_cache","clear_queues","retry_failed_tasks","restart_monitoring","reload_strategies","reload_ai_models"}
         if action not in allowed: return {"action":action,"target":target,"status":"rejected"}
         if action=="flush_cache": cache.clear()
         LogAggregationService().ingest("infrastructure","INFO",f"self-healing request {action} for {target}","self-healing",payload or {}); return {"action":action,"target":target,"status":"requested","timestamp":timezone.now().isoformat()}

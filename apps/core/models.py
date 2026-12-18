@@ -287,3 +287,26 @@ class TrustedDevice(models.Model):
 
     def __str__(self):
         return f"{self.name} for user {self.user_id}"
+
+
+class DurableJob(models.Model):
+    """Database-authoritative asynchronous work with lease recovery."""
+    STATUS_CHOICES = [("pending", "Pending"), ("running", "Running"), ("succeeded", "Succeeded"), ("failed", "Failed"), ("expired", "Expired")]
+    task_name = models.CharField(max_length=255, db_index=True)
+    payload = models.JSONField(default=dict)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="pending", db_index=True)
+    priority = models.PositiveSmallIntegerField(default=5, db_index=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    scheduled_at = models.DateTimeField(default=timezone.now, db_index=True)
+    expires_at = models.DateTimeField(null=True, blank=True)
+    locked_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    worker_id = models.CharField(max_length=128, blank=True)
+    result = models.JSONField(null=True, blank=True)
+    error = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["status", "scheduled_at", "priority"], name="core_job_claim_idx")]
+        ordering = ["priority", "scheduled_at", "id"]

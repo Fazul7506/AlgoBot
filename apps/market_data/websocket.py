@@ -22,7 +22,6 @@ class EventBus:
                             "timeframe": "1m",
                             "epoch": int(payload["epoch"]),
                         },
-                        queue="celery",
                     )
                 except Exception:
                     logger.exception(

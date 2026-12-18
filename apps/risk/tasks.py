@@ -1,4 +1,4 @@
-from deriv_platform.celery import app
+from apps.core.job_queue import app
 @app.task
 def continuous_risk_monitoring(): return {'status':'ok'}
 @app.task

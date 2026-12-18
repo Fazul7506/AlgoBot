@@ -4,7 +4,7 @@ import asyncio
 import logging
 from functools import wraps
 
-from celery import shared_task
+from apps.core.job_queue import shared_task
 from django.db import transaction
 from django.db.models import Q
 from django_redis import get_redis_connection

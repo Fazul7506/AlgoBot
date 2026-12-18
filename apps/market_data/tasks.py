@@ -1,7 +1,7 @@
 """Small asynchronous helpers for live market-data processing."""
 import logging
 
-from celery import shared_task
+from apps.core.job_queue import shared_task
 
 logger = logging.getLogger(__name__)
 

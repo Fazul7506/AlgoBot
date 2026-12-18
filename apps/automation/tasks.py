@@ -1,4 +1,4 @@
-from celery import shared_task
+from apps.core.job_queue import shared_task
 from django.db import transaction
 from django.utils import timezone
 
@@ -13,7 +13,7 @@ def execute_workflow(workflow_id, payload=None):
 
 
 @shared_task(name="apps.automation.tasks.process_event")
-def process_event(event_name, source="celery", payload=None, user_id=None):
+def process_event(event_name, source="internal_runtime", payload=None, user_id=None):
     from django.contrib.auth import get_user_model
     user = get_user_model().objects.filter(pk=user_id).first() if user_id is not None else None
     return AutomationEventService().publish(event_name, source, payload or {}, user=user).id
@@ -29,7 +29,7 @@ def run_recovery(target, metadata=None):
 def process_due_scheduled_tasks(limit=100):
     """Consume due one-shot automation schedules, safely claiming each record once.
 
-    Deployments should invoke this task from Celery Beat or their scheduler at a
+    Deployments should invoke this task from the database-backed job runtime at a
     short interval. A schedule record is not advertised as executed until this
     consumer has produced a workflow execution result.
     """

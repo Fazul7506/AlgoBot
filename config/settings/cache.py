@@ -1,7 +1,7 @@
 """Cache settings for AlgoBot.
 
 Redis configuration may be supplied through the process environment or through
-the local .env/.env.production files.  Only cache/worker variables are read
+the local .env/.env.production files.  Only cache variables are read
 from dotenv files here so loading a developer .env cannot silently switch the
 database or Django environment used by management commands/tests.
 """
@@ -57,11 +57,6 @@ USE_REDIS = False if DJANGO_TESTING else (
     if IS_PRODUCTION_RUNTIME
     else _dotenv_value("USE_REDIS", "false").strip().lower() in {"1", "true", "yes", "on"}
 )
-# One canonical Redis URL prevents service-level Celery aliases from shadowing
-# a corrected TLS endpoint. Broker and result backend intentionally share it.
-CELERY_BROKER_URL = REDIS_URL
-CELERY_RESULT_BACKEND = REDIS_URL
-
 # Render Redis plans have finite client limits. Never let redis-py use its
 # effectively-unbounded default pool, because each web/worker process can then
 # consume the entire Redis client budget and take the API down before a view is

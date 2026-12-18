@@ -114,7 +114,6 @@ from config.settings.email import *  # noqa: E402,F403
 from config.settings.broker import *  # noqa: E402,F403
 from config.settings.security import *  # noqa: E402,F403
 from config.settings.logging import *  # noqa: E402,F403
-from config.settings.celery import *  # noqa: E402,F403
 from config.settings.payment import *  # noqa: E402,F403
 
 # Keep authenticated browser sessions in the shared Redis cache while retaining
@@ -136,7 +135,7 @@ ASGI_APPLICATION = "deriv_platform.asgi.application"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # channels_redis otherwise uses redis-py's default async pool ceiling, which is
 # far too large for a shared hosted Redis account. Bound each ASGI process's
-# channel-layer pool independently from the synchronous Django/Celery pools.
+# channel-layer pool independently from the synchronous Django pools.
 try:
     REDIS_CHANNEL_MAX_CONNECTIONS = max(1, int(os.getenv("REDIS_CHANNEL_MAX_CONNECTIONS", "2")))
 except (TypeError, ValueError):
