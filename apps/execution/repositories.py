@@ -47,18 +47,12 @@ class ExecutionLogRepository:
 class ExecutionQueueRepository:
     @staticmethod
     def _dispatch_execution_queue():
-        """Wake a worker after the queue row commits; Beat remains recovery only."""
+        """Persist a wake-up after the queue row commits; the database runtime polls this queue."""
         try:
             from .tasks import process_execution_queue
-
-            process_execution_queue.apply_async(
-                kwargs={"batch_size": 10},
-                queue="celery",
-                expires=25,
-            )
+            process_execution_queue.apply_async(kwargs={"batch_size": 10}, expires=25)
         except Exception:
-            # The durable DB queue remains authoritative. The periodic recovery
-            # poll will pick up this row if Redis is temporarily unavailable.
+            # The durable DB queue remains authoritative. The durable runtime will pick up this row on its next poll cycle.
             logger.exception("execution.queue.dispatch_failed")
 
     def enqueue(self, order, priority=5, queue_type='priority'):

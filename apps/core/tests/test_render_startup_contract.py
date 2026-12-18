@@ -16,6 +16,8 @@ class RenderStartupContractTests(SimpleTestCase):
 
         expected_command = 'daphne --bind 0.0.0.0 --port "$PORT" deriv_platform.asgi:application'
         self.assertIn(expected_command, blueprint)
+        self.assertIn("python manage.py run_job_runtime", blueprint)
+        self.assertIn("python manage.py run_job_runtime", procfile)
         self.assertIn("daphne --bind 0.0.0.0 --port $PORT deriv_platform.asgi:application", procfile)
         self.assertIn("daphne", requirements)
         self.assertTrue(asgi_entrypoint.is_file())

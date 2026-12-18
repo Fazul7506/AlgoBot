@@ -100,13 +100,11 @@ class ManualAITrainingPageTests(TestCase):
         train.assert_not_called()
         self.assertFalse(TrainingJob.objects.filter(user=self.user).exists())
 
-    def test_celery_beat_does_not_schedule_model_training(self):
-        from deriv_platform.celery import app
+    def test_periodic_runtime_does_not_schedule_model_training(self):
+        from apps.core.job_queue import PERIODIC_TASKS
 
-        scheduled_tasks = {
-            entry.get("task") for entry in app.conf.beat_schedule.values()
-        }
-        self.assertFalse(any("train" in task for task in scheduled_tasks if task))
+        scheduled_tasks = {entry[0] for entry in PERIODIC_TASKS}
+        self.assertFalse(any("train" in task for task in scheduled_tasks))
 
     def test_training_status_is_admin_only_and_user_scoped(self):
         job = TrainingJob.objects.create(

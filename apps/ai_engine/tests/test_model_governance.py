@@ -59,10 +59,8 @@ class ModelGovernanceTests(TestCase):
         self.assertEqual(model.metadata["drift_status"], "degraded")
 
     def test_model_drift_measurement_is_scheduled(self):
-        from deriv_platform.celery import app
-        scheduled = {
-            entry.get("task") for entry in app.conf.beat_schedule.values()
-        }
+        from apps.core.job_queue import PERIODIC_TASKS
+        scheduled = {entry[0] for entry in PERIODIC_TASKS}
         self.assertIn("apps.ai_engine.tasks.check_model_degradation", scheduled)
         self.assertIn("apps.ai_engine.tasks.compare_champion_challenger", scheduled)
         self.assertIn("apps.ai_engine.tasks.check_feature_drift", scheduled)

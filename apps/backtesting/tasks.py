@@ -1,4 +1,3 @@
-import importlib
 import logging
 import math
 import os
@@ -8,14 +7,11 @@ from decimal import Decimal, InvalidOperation
 log = logging.getLogger(__name__)
 
 
-def _celery_app():
-    module = importlib.import_module('deriv_platform.celery')
-    return getattr(module, 'app', None)
+from apps.core.job_queue import app
 
 
 def _task(fn):
-    app = _celery_app()
-    return app.task(fn) if app else fn
+    return app.task(fn)
 
 
 def _strategy_confidence(result):
@@ -243,7 +239,7 @@ def execute_backtest(backtest_id):
         _cluster_update(
             backtest_id,
             status='running',
-            worker_id=os.getenv('HOSTNAME', 'celery-worker')[:120],
+            worker_id=os.getenv('HOSTNAME', 'db-job-runtime')[:120],
             locked_at=timezone.now(),
             attempts=F('attempts') + 1,
         )

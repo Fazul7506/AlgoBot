@@ -31,8 +31,8 @@ def _stream_for(logger_name: str) -> str:
         return "strategy"
     if "ai" in name or "model" in name:
         return "ai"
-    if "celery" in name or "task" in name:
-        return "celery"
+    if "job" in name or "task" in name:
+        return "background_jobs"
     if "django" in name or "api" in name or "request" in name:
         return "api"
     return "application"

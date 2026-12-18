@@ -10,7 +10,7 @@ ALERT_STATUSES = ("open", "acknowledged", "resolved", "suppressed")
 INCIDENT_STATUSES = ("open", "investigating", "acknowledged", "resolved", "postmortem")
 LOG_STREAMS = (
     "application", "trading", "broker", "ai", "risk", "strategy", "security",
-    "authentication", "api", "database", "celery", "system", "infrastructure",
+    "authentication", "api", "database", "background_jobs", "system", "infrastructure",
 )
 WEBSOCKET_EVENTS = (
     "HealthChanged", "AlertCreated", "AlertResolved", "IncidentCreated", "IncidentResolved",

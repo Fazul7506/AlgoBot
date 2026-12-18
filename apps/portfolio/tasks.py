@@ -1,4 +1,4 @@
-from celery import shared_task
+from apps.core.job_queue import shared_task
 from .engine import PortfolioEngine
 from .models import Portfolio
 

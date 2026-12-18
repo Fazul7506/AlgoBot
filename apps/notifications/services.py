@@ -148,12 +148,8 @@ class RoutingService:
 
 
 def _enqueue_telegram(notification: Notification) -> None:
-    use_celery = bool(getattr(settings, "USE_CELERY", True))
-    if use_celery:
-        from .tasks import deliver_notification
-        deliver_notification.delay(notification.id)
-    else:
-        DeliveryService().deliver(notification)
+    from .tasks import deliver_notification
+    deliver_notification.delay(notification.id)
 
 
 class DeliveryService:

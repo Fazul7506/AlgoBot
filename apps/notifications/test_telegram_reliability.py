@@ -53,7 +53,6 @@ class TelegramWebhookReliabilityTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["method"], "sendMessage")
 
-    @override_settings(USE_CELERY=True)
     @patch("apps.notifications.tasks.deliver_notification.delay")
     def test_telegram_notifications_are_queued(self, deliver_notification):
         user = self._user()

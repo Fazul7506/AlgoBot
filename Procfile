@@ -1,1 +1,1 @@
-web: DJANGO_ENV=production daphne --bind 0.0.0.0 --port $PORT deriv_platform.asgi:application
+web: DJANGO_ENV=production sh -c 'while :; do python manage.py run_job_runtime; CODE=$?; echo "durable job runtime exited ($CODE); restarting in 2 seconds"; sleep 2; done & JOB_PID=$!; daphne --bind 0.0.0.0 --port $PORT deriv_platform.asgi:application; STATUS=$?; kill "$JOB_PID" 2>/dev/null || true; wait "$JOB_PID" 2>/dev/null || true; exit "$STATUS"'

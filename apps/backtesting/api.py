@@ -1,7 +1,6 @@
 import logging
 import asyncio
 
-from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -33,12 +32,7 @@ class BacktestViewSet(viewsets.ModelViewSet):
         return Backtest.objects.filter(user=self.request.user)
 
     def _queue(self, backtest):
-        """Create a durable queue record and publish without holding a DB lock.
-
-        Publishing a Celery message inside the create/update transaction can
-        block the HTTP request on a dead Redis connection. It also lets a fast
-        worker observe an uncommitted Backtest row. Persist first, then publish.
-        """
+        """Create the domain queue record and a durable runtime job after commit."""
         from .tasks import execute_backtest
 
         BacktestClusterJob.objects.update_or_create(
@@ -53,19 +47,6 @@ class BacktestViewSet(viewsets.ModelViewSet):
             },
         )
 
-        if not getattr(settings, 'USE_CELERY', True) or not hasattr(execute_backtest, 'apply_async'):
-            detail = 'Backtest worker is not configured. Start the Celery worker before running historical tests.'
-            backtest.status = 'failed'
-            backtest.result_snapshot = {
-                'status': 'failed',
-                'code': 'BACKTEST_WORKER_UNAVAILABLE',
-                'error': detail,
-                'start_date': backtest.start_date.isoformat(),
-                'end_date': backtest.end_date.isoformat(),
-            }
-            backtest.save(update_fields=['status', 'result_snapshot', 'updated_at'])
-            BacktestClusterJob.objects.filter(backtest=backtest).update(status='failed', locked_at=None)
-            return False
 
         backtest.status = 'pending'
         backtest.save(update_fields=['status', 'updated_at'])

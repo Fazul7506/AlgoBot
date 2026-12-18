@@ -1,0 +1,1 @@
+"""AlgoBot Django project package."""

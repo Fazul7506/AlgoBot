@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from datetime import timedelta
 
-from celery import shared_task
+from apps.core.job_queue import shared_task
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone

@@ -3,7 +3,7 @@ import math
 
 from django.utils import timezone
 
-from deriv_platform.celery import app
+from apps.core.job_queue import app
 
 from apps.market_data.constants import TIMEFRAMES
 from apps.market_data.research_data import ResearchDataService
