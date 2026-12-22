@@ -70,6 +70,24 @@ try:
 except (TypeError, ValueError):
     REDIS_CACHE_HEALTH_CHECK_INTERVAL = 30
 
+# Redis is an optimization for sessions and cache data, not a hard dependency
+# for serving authenticated requests. If its bounded pool is exhausted or the
+# Redis service is briefly unavailable, django-redis must treat the cache
+# operation as a miss/no-op so cached_db sessions can use PostgreSQL instead of
+# turning the request into HTTP 500. Keep ignored failures visible in logs.
+REDIS_CACHE_OPTIONS = {
+    "CLIENT_CLASS": "django_redis.client.DefaultClient",
+    "CONNECTION_POOL_KWARGS": {
+        "socket_connect_timeout": 1,
+        "socket_timeout": 1,
+        "max_connections": REDIS_CACHE_MAX_CONNECTIONS,
+        "retry_on_timeout": False,
+        "health_check_interval": REDIS_CACHE_HEALTH_CHECK_INTERVAL,
+    },
+    "IGNORE_EXCEPTIONS": True,
+    "LOG_IGNORED_EXCEPTIONS": True,
+}
+
 CACHES = {
     "default": {
         "BACKEND": (
@@ -78,19 +96,6 @@ CACHES = {
             else "django.core.cache.backends.locmem.LocMemCache"
         ),
         "LOCATION": REDIS_URL if USE_REDIS else "unique-deriv-platform",
-        "OPTIONS": (
-            {
-                "CLIENT_CLASS": "django_redis.client.DefaultClient",
-                "CONNECTION_POOL_KWARGS": {
-                    "socket_connect_timeout": 1,
-                    "socket_timeout": 1,
-                    "max_connections": REDIS_CACHE_MAX_CONNECTIONS,
-                    "retry_on_timeout": False,
-                    "health_check_interval": REDIS_CACHE_HEALTH_CHECK_INTERVAL,
-                },
-            }
-            if USE_REDIS
-            else {}
-        ),
+        "OPTIONS": REDIS_CACHE_OPTIONS if USE_REDIS else {},
     }
 }
