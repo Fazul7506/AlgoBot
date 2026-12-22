@@ -32,7 +32,7 @@ class Command(BaseCommand):
         while True:
             # Management commands do not get Django's request-finished signal.
             # Explicitly return this thread's healthy pooled connection too.
-            connections.close_all()
+            _release_idle_database_connections()
             try:
                 enqueue_periodic_tasks()
                 processed = 0
@@ -41,8 +41,11 @@ class Command(BaseCommand):
                     if job is None:
                         break
                     processed += 1
+                    # Do not pin the claim transaction's connection while task
+                    # code performs network or CPU work.
+                    _release_idle_database_connections()
                     self._execute(job)
-                connections.close_all()
+                _release_idle_database_connections()
                 if opts["once"]:
                     return
                 if not processed:
@@ -52,7 +55,7 @@ class Command(BaseCommand):
                 return
             except Exception:
                 log.exception("durable_job_runtime.loop_failed")
-                connections.close_all()
+                _release_idle_database_connections()
                 time.sleep(min(5.0, poll * 3))
 
     def _claim(self, worker_id):
@@ -100,16 +103,16 @@ class Command(BaseCommand):
             # close_old_connections() only closes stale handles; it leaves a
             # healthy psycopg connection checked out indefinitely in this
             # long-lived management-command thread. Return it after every job.
-            connections.close_all()
+            _release_idle_database_connections()
 
     @staticmethod
     def _heartbeat(job_id, worker_id, stop_event):
         while not stop_event.wait(30):
             try:
                 from django.db import connections
-                connections.close_all()
+                _release_idle_database_connections()
                 DurableJob.objects.filter(pk=job_id, status="running", worker_id=worker_id).update(locked_at=timezone.now())
             except Exception:
                 log.exception("durable_job.heartbeat_failed job_id=%s", job_id)
             finally:
-                connections.close_all()
+                _release_idle_database_connections()
