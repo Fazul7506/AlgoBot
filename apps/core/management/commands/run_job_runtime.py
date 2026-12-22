@@ -7,7 +7,7 @@ import threading
 from datetime import timedelta
 
 from django.core.management.base import BaseCommand
-from django.db import close_old_connections, transaction
+from django.db import connections, transaction
 from django.utils import timezone
 
 from apps.core.job_queue import enqueue_periodic_tasks, load_task
@@ -30,7 +30,9 @@ class Command(BaseCommand):
         batch = max(1, min(16, opts["batch_size"]))
         log.info("durable_job_runtime.started worker_id=%s", worker_id)
         while True:
-            close_old_connections()
+            # Management commands do not get Django's request-finished signal.
+            # Explicitly return this thread's healthy pooled connection too.
+            connections.close_all()
             try:
                 enqueue_periodic_tasks()
                 processed = 0
@@ -40,7 +42,7 @@ class Command(BaseCommand):
                         break
                     processed += 1
                     self._execute(job)
-                close_old_connections()
+                connections.close_all()
                 if opts["once"]:
                     return
                 if not processed:
@@ -50,7 +52,7 @@ class Command(BaseCommand):
                 return
             except Exception:
                 log.exception("durable_job_runtime.loop_failed")
-                close_old_connections()
+                connections.close_all()
                 time.sleep(min(5.0, poll * 3))
 
     def _claim(self, worker_id):
@@ -95,16 +97,19 @@ class Command(BaseCommand):
         finally:
             stop_heartbeat.set()
             heartbeat.join(timeout=2)
-            close_old_connections()
+            # close_old_connections() only closes stale handles; it leaves a
+            # healthy psycopg connection checked out indefinitely in this
+            # long-lived management-command thread. Return it after every job.
+            connections.close_all()
 
     @staticmethod
     def _heartbeat(job_id, worker_id, stop_event):
         while not stop_event.wait(30):
             try:
-                from django.db import close_old_connections
-                close_old_connections()
+                from django.db import connections
+                connections.close_all()
                 DurableJob.objects.filter(pk=job_id, status="running", worker_id=worker_id).update(locked_at=timezone.now())
             except Exception:
                 log.exception("durable_job.heartbeat_failed job_id=%s", job_id)
             finally:
-                close_old_connections()
+                connections.close_all()
