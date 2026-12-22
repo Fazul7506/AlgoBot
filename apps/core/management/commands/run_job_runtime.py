@@ -7,13 +7,20 @@ import threading
 from datetime import timedelta
 
 from django.core.management.base import BaseCommand
-from django.db import close_old_connections, transaction
+from django.db import connections, transaction
 from django.utils import timezone
 
 from apps.core.job_queue import enqueue_periodic_tasks, load_task
 from apps.core.models import DurableJob
 
 log = logging.getLogger(__name__)
+
+
+def _release_idle_database_connections():
+    """Return this thread's connections without breaking an enclosing transaction."""
+    for connection in connections.all():
+        if not connection.in_atomic_block:
+            connection.close()
 
 
 class Command(BaseCommand):
@@ -30,7 +37,9 @@ class Command(BaseCommand):
         batch = max(1, min(16, opts["batch_size"]))
         log.info("durable_job_runtime.started worker_id=%s", worker_id)
         while True:
-            close_old_connections()
+            # Management commands do not get Django's request-finished signal.
+            # Explicitly return this thread's healthy pooled connection too.
+            _release_idle_database_connections()
             try:
                 enqueue_periodic_tasks()
                 processed = 0
@@ -39,8 +48,11 @@ class Command(BaseCommand):
                     if job is None:
                         break
                     processed += 1
+                    # Do not pin the claim transaction's connection while task
+                    # code performs network or CPU work.
+                    _release_idle_database_connections()
                     self._execute(job)
-                close_old_connections()
+                _release_idle_database_connections()
                 if opts["once"]:
                     return
                 if not processed:
@@ -50,7 +62,7 @@ class Command(BaseCommand):
                 return
             except Exception:
                 log.exception("durable_job_runtime.loop_failed")
-                close_old_connections()
+                _release_idle_database_connections()
                 time.sleep(min(5.0, poll * 3))
 
     def _claim(self, worker_id):
@@ -95,16 +107,19 @@ class Command(BaseCommand):
         finally:
             stop_heartbeat.set()
             heartbeat.join(timeout=2)
-            close_old_connections()
+            # close_old_connections() only closes stale handles; it leaves a
+            # healthy psycopg connection checked out indefinitely in this
+            # long-lived management-command thread. Return it after every job.
+            _release_idle_database_connections()
 
     @staticmethod
     def _heartbeat(job_id, worker_id, stop_event):
         while not stop_event.wait(30):
             try:
-                from django.db import close_old_connections
-                close_old_connections()
+                from django.db import connections
+                _release_idle_database_connections()
                 DurableJob.objects.filter(pk=job_id, status="running", worker_id=worker_id).update(locked_at=timezone.now())
             except Exception:
                 log.exception("durable_job.heartbeat_failed job_id=%s", job_id)
             finally:
-                close_old_connections()
+                _release_idle_database_connections()
