@@ -16,6 +16,13 @@ from apps.core.models import DurableJob
 log = logging.getLogger(__name__)
 
 
+def _release_idle_database_connections():
+    """Return this thread's connections without breaking an enclosing transaction."""
+    for connection in connections.all():
+        if not connection.in_atomic_block:
+            connection.close()
+
+
 class Command(BaseCommand):
     help = "Consume durable PostgreSQL jobs and enqueue periodic maintenance work."
 
