@@ -56,8 +56,8 @@ def _database_pool_options(database_url):
 
     try:
         min_size = int(env("DB_POOL_MIN_SIZE", "1"))
-        # Keep the per-process maximum at the validated Supabase pooler limit.
-        max_size = int(env("DB_POOL_MAX_SIZE", "8"))
+        # Keep the web-process maximum bounded; the durable job runtime is separately capped in Render/Procfile.
+        max_size = int(env("DB_POOL_MAX_SIZE", "10"))
         # Allow short request bursts to wait for a connection to be returned
         # rather than failing a normal page request after only six seconds.
         max_lifetime = int(env("DB_POOL_MAX_LIFETIME", "1800"))
