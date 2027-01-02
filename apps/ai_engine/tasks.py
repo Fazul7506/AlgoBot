@@ -534,7 +534,16 @@ def migrate_legacy_r2_model_artifacts():
         for metadata in AIModel.objects.values_list("metadata", flat=True).iterator()
     )
     has_pending_cleanup = AIModelArtifact.objects.exclude(legacy_source_uri="").exists()
-    if not has_legacy_models and not has_pending_cleanup:
+    has_legacy_credentials = all(
+        os.environ.get(name, "").strip()
+        for name in (
+            "CLOUDFLARE_R2_ACCOUNT_ID",
+            "CLOUDFLARE_R2_ACCESS_KEY_ID",
+            "CLOUDFLARE_R2_SECRET_ACCESS_KEY",
+            "CLOUDFLARE_R2_BUCKET",
+        )
+    )
+    if not has_legacy_models and not has_pending_cleanup and not has_legacy_credentials:
         return {"status": "complete", "migrated": 0}
     call_command("migrate_r2_model_artifacts", "--delete-source", "--delete-bucket")
     return {"status": "complete", "migrated": True}
