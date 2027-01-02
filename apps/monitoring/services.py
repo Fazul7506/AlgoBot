@@ -198,21 +198,22 @@ class InfrastructureMonitoringService:
             database = "healthy"
         except Exception:
             database = "down"
-        cache_backend = str(
-            settings.CACHES.get("default", {}).get("BACKEND", "")
-        ).lower()
-        if "redis" not in cache_backend:
-            redis_status = "not_configured"
-        else:
-            try:
-                key = "monitoring:infrastructure-probe"
-                cache.set(key, "ok", timeout=5)
-                redis_status = "healthy" if cache.get(key) == "ok" else "degraded"
-            except Exception:
-                redis_status = "down"
+        try:
+            key = "monitoring:infrastructure-probe"
+            cache.set(key, "ok", timeout=5)
+            cache_status = "healthy" if cache.get(key) == "ok" else "degraded"
+        except Exception:
+            cache_status = "down"
+        try:
+            from apps.core.models import DurableJob
+            pending_jobs = DurableJob.objects.filter(status="pending").count()
+            running_jobs = DurableJob.objects.filter(status="running").count()
+        except Exception:
+            pending_jobs = running_jobs = None
         return {
             "cpu": cpu, "memory": memory, "disk": disk_percent,
-            "database": database, "redis": redis_status,
+            "database": database, "database_cache": cache_status,
+            "pending_jobs": pending_jobs, "running_jobs": running_jobs,
             "network": None, "bandwidth": None, "threads": None,
             "processes": None, "docker": None, "workers": None,
             "background_jobs": None, "gpu": None, "temperature": None,
