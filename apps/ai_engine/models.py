@@ -213,6 +213,7 @@ class AIModelArtifact(models.Model):
     """Integrity-verified model bytes stored in the existing Supabase database."""
 
     artifact_key = models.CharField(max_length=512, unique=True)
+    legacy_source_uri = models.CharField(max_length=1024, blank=True, default="")
     content = models.BinaryField()
     manifest = models.JSONField(default=dict, blank=True)
     sha256 = models.CharField(max_length=64, db_index=True)
