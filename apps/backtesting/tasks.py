@@ -7,7 +7,7 @@ from decimal import Decimal, InvalidOperation
 log = logging.getLogger(__name__)
 
 
-from apps.core.job_queue import app
+from apps.core.job_queue import job_task
 
 
 def _task(fn):
