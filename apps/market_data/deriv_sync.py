@@ -174,7 +174,7 @@ def sync_active_symbols() -> int:
         if lock_acquired:
             try:
                 cache.delete(MARKET_SYNC_LOCK)
-            except RedisError:
+            except Exception:
                 logger.warning("Deriv market sync lock release failed", exc_info=True)
 
 
