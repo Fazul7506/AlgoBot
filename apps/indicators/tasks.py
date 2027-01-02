@@ -1,4 +1,4 @@
-from apps.core.job_queue import app
+from apps.core.job_queue import job_task
 
 @ app.task
 def recalculate_indicators(symbol,timeframe,candles):
