@@ -1,18 +1,26 @@
-"""Regression tests for Redis cache failure isolation."""
+"""Regression tests for the PostgreSQL-backed cache configuration."""
 
 from django.test import SimpleTestCase
 
-from config.settings.cache import REDIS_CACHE_OPTIONS
+from config.settings.cache import (
+    CACHES,
+    DATABASE_CACHE_TABLE,
+    DJANGO_TESTING,
+    USE_REDIS,
+)
 
 
-class RedisCacheResilienceSettingsTests(SimpleTestCase):
-    def test_redis_connection_pool_exhaustion_does_not_fail_requests(self):
-        """Redis outages/exhaustion must degrade to cache misses, not HTTP 500s."""
-        self.assertIs(REDIS_CACHE_OPTIONS["IGNORE_EXCEPTIONS"], True)
-        self.assertIs(REDIS_CACHE_OPTIONS["LOG_IGNORED_EXCEPTIONS"], True)
+class DatabaseCacheSettingsTests(SimpleTestCase):
+    def test_external_redis_is_disabled(self):
+        self.assertIs(USE_REDIS, False)
 
-    def test_redis_cache_pool_remains_explicitly_bounded(self):
-        pool_options = REDIS_CACHE_OPTIONS["CONNECTION_POOL_KWARGS"]
-        self.assertGreaterEqual(pool_options["max_connections"], 1)
-        self.assertEqual(pool_options["socket_connect_timeout"], 1)
-        self.assertEqual(pool_options["socket_timeout"], 1)
+    def test_cache_table_has_a_stable_name(self):
+        self.assertEqual(DATABASE_CACHE_TABLE, "algobot_cache")
+
+    def test_test_runs_use_an_isolated_in_memory_cache(self):
+        self.assertTrue(DJANGO_TESTING)
+        self.assertEqual(
+            CACHES["default"]["BACKEND"],
+            "django.core.cache.backends.locmem.LocMemCache",
+        )
+

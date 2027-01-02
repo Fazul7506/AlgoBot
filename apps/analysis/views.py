@@ -57,7 +57,7 @@ def _as_items(value):
 
 
 def _safe_cache_get(key, default=None):
-    """Cache reads must never take the Analysis API down when Redis is exhausted."""
+    """Cache reads must never take the Analysis API down when the shared cache is unavailable."""
     global _analysis_cache_unavailable_until
     now = time.monotonic()
     if now < _analysis_cache_unavailable_until:

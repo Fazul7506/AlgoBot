@@ -7,11 +7,11 @@ from decimal import Decimal, InvalidOperation
 log = logging.getLogger(__name__)
 
 
-from apps.core.job_queue import app
+from apps.core.job_queue import job_task
 
 
 def _task(fn):
-    return app.task(fn)
+    return job_task(fn)
 
 
 def _strategy_confidence(result):
@@ -224,7 +224,7 @@ def execute_backtest(backtest_id):
     from apps.strategies.models import Strategy as StrategyModel
     from apps.strategies.services import StrategyService
 
-    # A queued Celery message may arrive after cancellation, retry, or edit.
+    # A queued database job may arrive after cancellation, retry, or edit.
     # Claim only the current pending version, and use the version as a fencing
     # token so an older worker cannot overwrite a newer result.
     with transaction.atomic():

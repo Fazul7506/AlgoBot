@@ -69,17 +69,15 @@ class RegisteredTask:
         return job
 
 
-class TaskApplication:
-    def task(self, *decorator_args, **decorator_kwargs):
-        if decorator_args and callable(decorator_args[0]) and len(decorator_args) == 1 and not decorator_kwargs:
-            return RegisteredTask(decorator_args[0])
-        def decorate(fn):
-            return RegisteredTask(fn, **decorator_kwargs)
-        return decorate
+def job_task(*decorator_args, **decorator_kwargs):
+    """Register a callable with the PostgreSQL DurableJob runtime."""
+    if decorator_args and callable(decorator_args[0]) and len(decorator_args) == 1 and not decorator_kwargs:
+        return RegisteredTask(decorator_args[0])
 
+    def decorate(fn):
+        return RegisteredTask(fn, **decorator_kwargs)
 
-app = TaskApplication()
-shared_task = app.task
+    return decorate
 
 
 def load_task(task_name):
@@ -95,6 +93,7 @@ PERIODIC_TASKS = (
     ("apps.backtesting.tasks.reconcile_backtest_queue", 60, {"limit": 50, "pending_after_seconds": 300, "running_after_seconds": 3600}),
     ("apps.automation.tasks.process_due_scheduled_tasks", 30, {"limit": 100}),
     ("apps.execution.tasks.process_execution_queue", 30, {"batch_size": 10}),
+    ("apps.ai_engine.tasks.migrate_legacy_r2_model_artifacts", 60, {}),
     ("apps.ai_engine.tasks.check_ai_data_health", 900, {"timeframe": "M1"}),
     ("apps.ai_engine.tasks.resolve_prediction_outcomes", 300, {"timeframe": "M1", "horizon_candles": 1, "batch_size": 500}),
     ("apps.ai_engine.tasks.check_model_degradation", 900, {"minimum_samples": 30, "batch_size": 2000}),

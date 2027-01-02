@@ -75,7 +75,7 @@ class APIGatewayService:
         limit = int(getattr(settings, "DEVELOPER_API_RATE_LIMIT", 60))
         window = int(getattr(settings, "DEVELOPER_API_RATE_WINDOW", 60))
         key = f"developer:rate:{identity}:{path}"
-        # Share the middleware's atomic increment and Redis-failure fallback so
+        # Share the middleware's atomic increment and database-cache fallback so
         # this secondary API-gateway entry point cannot bypass quota resilience.
         count = _next_rate_limit_count(key, window)
         if count > limit:

@@ -207,3 +207,23 @@ class SignalDecisionEvent(models.Model):
             models.Index(fields=["correlation_id", "created_at"], name="ai_sig_tape_corr_time_idx"),
             models.Index(fields=["user", "created_at"], name="ai_sig_tape_user_time_idx"),
         ]
+
+
+class AIModelArtifact(models.Model):
+    """Integrity-verified model bytes stored in the existing Supabase database."""
+
+    artifact_key = models.CharField(max_length=512, unique=True)
+    legacy_source_uri = models.CharField(max_length=1024, blank=True, default="")
+    content = models.BinaryField()
+    manifest = models.JSONField(default=dict, blank=True)
+    sha256 = models.CharField(max_length=64, db_index=True)
+    content_size = models.PositiveBigIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at"]
+        indexes = [models.Index(fields=["sha256", "updated_at"])]
+
+    def __str__(self):
+        return f"AI model artifact {self.artifact_key}"

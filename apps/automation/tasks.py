@@ -1,4 +1,4 @@
-from apps.core.job_queue import shared_task
+from apps.core.job_queue import job_task
 from django.db import transaction
 from django.utils import timezone
 
@@ -6,26 +6,26 @@ from .models import ScheduledTask
 from .services import AutomationEventService, WorkflowExecutionService
 
 
-@shared_task(name="apps.automation.tasks.execute_workflow")
+@job_task(name="apps.automation.tasks.execute_workflow")
 def execute_workflow(workflow_id, payload=None):
     from .models import Workflow
     return WorkflowExecutionService().run(Workflow.objects.get(id=workflow_id), payload or {}).id
 
 
-@shared_task(name="apps.automation.tasks.process_event")
+@job_task(name="apps.automation.tasks.process_event")
 def process_event(event_name, source="internal_runtime", payload=None, user_id=None):
     from django.contrib.auth import get_user_model
     user = get_user_model().objects.filter(pk=user_id).first() if user_id is not None else None
     return AutomationEventService().publish(event_name, source, payload or {}, user=user).id
 
 
-@shared_task(name="apps.automation.tasks.run_recovery")
+@job_task(name="apps.automation.tasks.run_recovery")
 def run_recovery(target, metadata=None):
     from .services import RecoveryService
     return RecoveryService().recover(target, metadata)
 
 
-@shared_task(name="apps.automation.tasks.process_due_scheduled_tasks")
+@job_task(name="apps.automation.tasks.process_due_scheduled_tasks")
 def process_due_scheduled_tasks(limit=100):
     """Consume due one-shot automation schedules, safely claiming each record once.
 
