@@ -1,4 +1,4 @@
-from django.core.cache.backends.db import DatabaseCache
+from django.core.management import call_command
 from django.db import migrations
 
 
@@ -6,15 +6,18 @@ CACHE_TABLE = "algobot_cache"
 
 
 def create_database_cache_table(apps, schema_editor):
-    connection = schema_editor.connection
-    with connection.cursor() as cursor:
-        existing = connection.introspection.table_names(cursor)
-        if CACHE_TABLE not in existing:
-            DatabaseCache(CACHE_TABLE, {}).create_table(cursor)
+    call_command(
+        "createcachetable",
+        CACHE_TABLE,
+        database=schema_editor.connection.alias,
+        verbosity=0,
+    )
 
 
 def drop_database_cache_table(apps, schema_editor):
-    schema_editor.execute(f'DROP TABLE IF EXISTS "{CACHE_TABLE}"')
+    schema_editor.execute(
+        f"DROP TABLE IF EXISTS {schema_editor.quote_name(CACHE_TABLE)}"
+    )
 
 
 class Migration(migrations.Migration):
