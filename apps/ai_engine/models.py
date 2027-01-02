@@ -223,7 +223,7 @@ class AIModelArtifact(models.Model):
 
     class Meta:
         ordering = ["-updated_at"]
-        indexes = [models.Index(fields=["sha256", "updated_at"])]
+        indexes = [models.Index(fields=["sha256", "updated_at"], name="ai_artifact_sha_updated_idx")]
 
     def __str__(self):
         return f"AI model artifact {self.artifact_key}"
