@@ -536,5 +536,5 @@ def migrate_legacy_r2_model_artifacts():
     has_pending_cleanup = AIModelArtifact.objects.exclude(legacy_source_uri="").exists()
     if not has_legacy_models and not has_pending_cleanup:
         return {"status": "complete", "migrated": 0}
-    call_command("migrate_r2_model_artifacts", "--delete-source")
+    call_command("migrate_r2_model_artifacts", "--delete-source", "--delete-bucket")
     return {"status": "complete", "migrated": True}
