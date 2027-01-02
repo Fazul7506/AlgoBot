@@ -1,7 +1,7 @@
 import logging
 from django.conf import settings
 from django.core.mail import send_mail
-from apps.core.job_queue import shared_task
+from apps.core.job_queue import job_task
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +20,7 @@ def send_email(subject, message, recipient_list, from_email=None):
         return False
 
 
-@shared_task(bind=True)
+@job_task(bind=True)
 def send_email_task(self, subject, message, from_email, recipient_list):
     try:
         _send_email(subject, message, from_email, recipient_list)
