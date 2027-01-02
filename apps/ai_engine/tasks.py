@@ -527,6 +527,8 @@ def run_manual_training(self, job_id, user_id, symbol=None, timeframe="M1", min_
 @job_task(name="apps.ai_engine.tasks.migrate_legacy_r2_model_artifacts")
 def migrate_legacy_r2_model_artifacts():
     """Move any remaining verified legacy R2 artifacts into the existing database."""
+    if os.environ.get("CLOUDFLARE_R2_MIGRATION_COMPLETE", "").strip().lower() == "true":
+        return {"status": "complete", "migrated": 0}
     from django.core.management import call_command
     from apps.ai_engine.models import AIModel, AIModelArtifact
 
