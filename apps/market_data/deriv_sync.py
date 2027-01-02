@@ -145,7 +145,7 @@ def sync_active_symbols() -> int:
     except Exception:
         lock_available = False
         logger.exception(
-            "Redis refused the market sync lock; continuing without the "
+            "PostgreSQL cache refused the market sync lock; continuing without the "
             "optional distributed lock so market streaming can recover"
         )
 
