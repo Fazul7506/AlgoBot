@@ -25,7 +25,7 @@ def _queue_automation_event(event_name, account, payload):
         from apps.automation.tasks import process_event
         process_event.delay(event_name, "broker", payload, account.user_id)
     except Exception as exc:
-        # Never execute a Celery task inline in a broker request. The task
+        # Never execute queued automation work inline in a broker request. The task
         # performs database queries and can exhaust the web process's small
         # PostgreSQL connection pool during broker outages. Losing an optional
         # automation notification is safer than blocking broker lifecycle I/O;

@@ -47,10 +47,9 @@ CSRF_COOKIE_DOMAIN = deployment_cookie_domain("CSRF_COOKIE_DOMAIN", ".algobot.dp
 
 WHITENOISE_MANIFEST_STRICT = False
 USE_POSTGRES = True
-USE_REDIS = True
-# Production browser sessions are cached in the shared Redis cache, with the
-# database retained as the durable fallback for cache misses or Redis outages.
-SESSION_ENGINE = "django.contrib.sessions.backends.cached_db"
+USE_REDIS = False
+# Production sessions and shared cache records are stored in Supabase PostgreSQL.
+SESSION_ENGINE = "django.contrib.sessions.backends.db"
 SESSION_CACHE_ALIAS = "default"
 # All production transactional email must use Brevo through Django Anymail.
 # No SMTP fallback is supported: fail fast if the provider API key is absent.
@@ -70,7 +69,6 @@ validate_required_settings(
         "ALLOWED_HOSTS": ",".join(ALLOWED_HOSTS),
         "CSRF_TRUSTED_ORIGINS": ",".join(CSRF_TRUSTED_ORIGINS),
         "BASE_URL": BASE_URL,
-        "REDIS_URL": REDIS_URL,  # noqa: F405
         "DERIV_OAUTH_CLIENT_ID": DERIV_OAUTH_CLIENT_ID,  # noqa: F405
         "DERIV_APP_ID": DERIV_APP_ID,  # noqa: F405
         "DERIV_REDIRECT_URI": DERIV_REDIRECT_URI,  # noqa: F405

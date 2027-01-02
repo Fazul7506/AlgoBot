@@ -250,7 +250,7 @@ def _discover_binance_spot_symbols() -> dict[str, str]:
     try:
         cached = cache.get(cache_key)
     except Exception as exc:
-        # Redis is an optimization here, not a prerequisite for a real provider
+        # The database cache is an optimization here, not a prerequisite for a real provider
         # response. Continue with a fresh exchangeInfo request if cache is down.
         logger.warning("Binance Spot discovery cache unavailable: %s", str(exc)[:160])
         cached = None

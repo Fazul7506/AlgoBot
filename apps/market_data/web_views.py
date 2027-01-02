@@ -23,7 +23,7 @@ def market_catalogue(request):
     try:
         cached = cache.get(CATALOGUE_CACHE_KEY)
     except Exception as exc:
-        # Redis maxmemory/availability must not make the persisted catalogue unavailable.
+        # database cache availability must not make the persisted catalogue unavailable.
         logger.warning("market_catalogue_cache_read_failed", extra={"error_type": type(exc).__name__})
         cached = None
     if cached is not None:

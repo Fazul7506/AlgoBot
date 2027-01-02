@@ -1,9 +1,10 @@
-from datetime import timedelta
 import math
+import os
+from datetime import timedelta
 
 from django.utils import timezone
 
-from apps.core.job_queue import app
+from apps.core.job_queue import job_task
 
 from apps.market_data.constants import TIMEFRAMES
 from apps.market_data.research_data import ResearchDataService
@@ -30,12 +31,12 @@ from .services import (
 from .training_dataset import _timeframe_storage_aliases
 
 
-@app.task
+@job_task
 def refresh_ai_data(timeframe="M1", lookback_hours=168):
     return AIDataPipeline().training_summary(timeframe, lookback_hours)
 
 
-@app.task
+@job_task
 def check_ai_data_health(timeframe="M1"):
     import logging
 
@@ -56,17 +57,17 @@ def check_ai_data_health(timeframe="M1"):
     return results
 
 
-@app.task
+@job_task
 def generate_features(symbol, timeframe="M1", context=None):
     return FeatureEngineeringService().build_features(symbol, timeframe, context or {})
 
 
-@app.task
+@job_task
 def refresh_prediction(symbol, timeframe="M1", context=None):
     return PredictionService().predict(symbol, timeframe, context or {}).id
 
 
-@app.task
+@job_task
 def resolve_prediction_outcomes(timeframe="M1", horizon_candles=1, batch_size=500):
     """Label matured predictions using the next persisted canonical candle.
 
@@ -141,17 +142,17 @@ def resolve_prediction_outcomes(timeframe="M1", horizon_candles=1, batch_size=50
     return {"status": "resolved", "resolved": resolved, "skipped": skipped, "timeframe": canonical_timeframe, "horizon_candles": horizon_candles}
 
 
-@app.task
+@job_task
 def optimize_hyperparameters(algorithm, search="random_search"):
     return HyperparameterOptimizationService().optimize(algorithm, search)
 
 
-@app.task
+@job_task
 def recalculate_ensemble(predictions):
     return EnsembleService().combine(predictions)
 
 
-@app.task
+@job_task
 def scan_anomalies(symbol, features):
     obj = AnomalyDetectionService().scan(symbol, features)
     return obj.id if obj else None
@@ -159,7 +160,7 @@ def scan_anomalies(symbol, features):
 
 
 
-@app.task
+@job_task
 def compare_champion_challenger():
     """Compare persisted champions with active challengers; never auto-promote."""
     from collections import defaultdict
@@ -203,18 +204,18 @@ def compare_champion_challenger():
     }
 
 
-@app.task
+@job_task
 def ingest_market_sentiment():
     from .external_signals import ingest_rss_sentiment
     return ingest_rss_sentiment()
 
 
-@app.task
+@job_task
 def ingest_orderbook_depth():
     from .external_signals import ingest_orderbook_snapshots
     return ingest_orderbook_snapshots()
 
-@app.task
+@job_task
 def rollback_champion_model(symbol, timeframe="M1"):
     """Explicit operator-triggered rollback to the best persisted validated model."""
     from .training import rollback_champion_model as rollback
@@ -223,7 +224,7 @@ def rollback_champion_model(symbol, timeframe="M1"):
 
 
 
-@app.task
+@job_task
 def process_closed_candle(symbol, timeframe="1m", epoch=None):
     """Build features and a non-executing AI recommendation from a closed live candle."""
     import logging
@@ -296,7 +297,7 @@ def process_closed_candle(symbol, timeframe="1m", epoch=None):
         raise
 
 
-@app.task
+@job_task
 def check_model_degradation(minimum_samples=30, batch_size=2000):
     """Measure rolling accuracy and Brier drift against each model's held-out baseline."""
     import logging
@@ -379,7 +380,7 @@ def check_model_degradation(minimum_samples=30, batch_size=2000):
     }
 
 
-@app.task
+@job_task
 def check_feature_drift(minimum_samples=30, batch_size=500):
     """Compare recent point-in-time feature populations with each champion's training distribution."""
     import logging
@@ -459,7 +460,7 @@ def check_feature_drift(minimum_samples=30, batch_size=500):
     }
 
 
-@app.task(bind=True, name="apps.ai_engine.tasks.run_manual_training")
+@job_task(bind=True, name="apps.ai_engine.tasks.run_manual_training")
 def run_manual_training(self, job_id, user_id, symbol=None, timeframe="M1", min_accuracy=0.52, round_trip_cost_bps=0.0):
     """Run an administrator-requested training batch and persist real progress.
 
@@ -521,3 +522,31 @@ def run_manual_training(self, job_id, user_id, symbol=None, timeframe="M1", min_
         raise
     finally:
         close_old_connections()
+
+
+@job_task(name="apps.ai_engine.tasks.migrate_legacy_r2_model_artifacts")
+def migrate_legacy_r2_model_artifacts():
+    """Move any remaining verified legacy R2 artifacts into the existing database."""
+    if os.environ.get("CLOUDFLARE_R2_MIGRATION_COMPLETE", "").strip().lower() == "true":
+        return {"status": "complete", "migrated": 0}
+    from django.core.management import call_command
+    from apps.ai_engine.models import AIModel, AIModelArtifact
+
+    has_legacy_models = any(
+        str((metadata or {}).get("artifact") or "").startswith("r2://")
+        for metadata in AIModel.objects.values_list("metadata", flat=True).iterator()
+    )
+    has_pending_cleanup = AIModelArtifact.objects.exclude(legacy_source_uri="").exists()
+    has_legacy_credentials = all(
+        os.environ.get(name, "").strip()
+        for name in (
+            "CLOUDFLARE_R2_ACCOUNT_ID",
+            "CLOUDFLARE_R2_ACCESS_KEY_ID",
+            "CLOUDFLARE_R2_SECRET_ACCESS_KEY",
+            "CLOUDFLARE_R2_BUCKET",
+        )
+    )
+    if not has_legacy_models and not has_pending_cleanup and not has_legacy_credentials:
+        return {"status": "complete", "migrated": 0}
+    call_command("migrate_r2_model_artifacts", "--delete-source", "--delete-bucket")
+    return {"status": "complete", "migrated": True}

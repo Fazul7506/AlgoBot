@@ -1,24 +1,43 @@
-import logging
+"""Monitoring tasks registered with AlgoBot's PostgreSQL durable job queue."""
 
-logger = logging.getLogger(__name__)
+from apps.core.job_queue import job_task
+from .services import (
+    AlertEngine,
+    HealthMonitoringService,
+    LogAggregationService,
+    MetricsService,
+    MonitoringEngine,
+    SelfHealingService,
+)
 
-try:
-    from apps.core.job_queue import app
-except Exception:
-    logger.warning("Monitoring task Celery app import failed; falling back to synchronous task execution.", exc_info=True)
-    app = None
-from .services import AlertEngine, HealthMonitoringService, LogAggregationService, MetricsService, MonitoringEngine, SelfHealingService
 
-def _task(fn):
-    return app.task(fn) if app else fn
+@job_task
+def run_health_checks():
+    return len(HealthMonitoringService().run_checks())
 
-@_task
-def run_health_checks(): return len(HealthMonitoringService().run_checks())
-@_task
-def collect_metrics(): return MetricsService().collect_application_metrics()
-@_task
-def aggregate_logs(): return LogAggregationService().ingest("system", "INFO", "log aggregation heartbeat", "monitoring").id
-@_task
-def evaluate_alerts(payload=None): return len(AlertEngine().evaluate(payload or {}))@_task
-def run_self_healing(action="restart_monitoring", target="monitoring", payload=None): return SelfHealingService().execute(action, target, payload)@_task
-def analyze_performance(): return MonitoringEngine().collect()
+
+@job_task
+def collect_metrics():
+    return MetricsService().collect_application_metrics()
+
+
+@job_task
+def aggregate_logs():
+    return LogAggregationService().ingest(
+        "system", "INFO", "log aggregation heartbeat", "monitoring"
+    ).id
+
+
+@job_task
+def evaluate_alerts(payload=None):
+    return len(AlertEngine().evaluate(payload or {}))
+
+
+@job_task
+def run_self_healing(action="restart_monitoring", target="monitoring", payload=None):
+    return SelfHealingService().execute(action, target, payload)
+
+
+@job_task
+def analyze_performance():
+    return MonitoringEngine().collect()

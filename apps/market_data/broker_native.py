@@ -225,7 +225,7 @@ def capabilities(request):
         try:
             stale = cache.get(f"{CAPABILITIES_STALE_PREFIX}{symbol}")
         except Exception as cache_exc:
-            # Redis may reject even reads under maxmemory; never let that mask
+            # the shared database cache may be unavailable; never let that mask
             # the original provider failure or turn this endpoint into HTTP 500.
             stale = None
         if isinstance(stale, dict) and stale.get("contracts"):

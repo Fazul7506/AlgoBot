@@ -11,13 +11,17 @@ logger=logging.getLogger(__name__)
 @dataclass(frozen=True)
 class HealthCheckResult: service_name:str; status:str; response_time:float; details:dict[str,Any]
 class HealthMonitoringService:
-    monitored_services=["Application","Database","Redis","Celery","WebSocket","Broker","Trading Engine","Strategy Engine","AI Engine","Risk Engine","Backtesting Engine","API","Authentication","Storage","Cache"]
+    monitored_services=["Application","Database","Database Cache","Background Jobs","WebSocket","Broker","Trading Engine","Strategy Engine","AI Engine","Risk Engine","Backtesting Engine","API","Authentication","Storage"]
     def check_service(self,service_name):
         started=time.perf_counter(); status="healthy"; details={}
         try:
             if service_name=="Database":
                 with connection.cursor() as cursor: cursor.execute("SELECT 1"); details["database"]=cursor.fetchone()[0]
-            elif service_name in {"Redis","Cache"}: cache.set("monitoring:health","ok",10); details["cache"]=cache.get("monitoring:health")
+            elif service_name == "Database Cache": cache.set("monitoring:health","ok",10); details["database_cache"]=cache.get("monitoring:health")
+            elif service_name == "Background Jobs":
+                from apps.core.models import DurableJob
+                details["pending_jobs"] = DurableJob.objects.filter(status="pending").count()
+                details["running_jobs"] = DurableJob.objects.filter(status="running").count()
             elif service_name=="Storage": details["cwd_writable"]=os.access(os.getcwd(),os.W_OK)
         except Exception as exc: status="down"; details["error"]=str(exc)
         ms=(time.perf_counter()-started)*1000; SystemHealth.objects.create(service_name=service_name,status=status,response_time=ms,details=details); return HealthCheckResult(service_name,status,ms,details)
@@ -171,7 +175,6 @@ class InfrastructureMonitoringService:
 
     def snapshot(self):
         import shutil
-        from django.conf import settings
         from django.db import connection
         from django.core.cache import cache
 
@@ -194,21 +197,22 @@ class InfrastructureMonitoringService:
             database = "healthy"
         except Exception:
             database = "down"
-        cache_backend = str(
-            settings.CACHES.get("default", {}).get("BACKEND", "")
-        ).lower()
-        if "redis" not in cache_backend:
-            redis_status = "not_configured"
-        else:
-            try:
-                key = "monitoring:infrastructure-probe"
-                cache.set(key, "ok", timeout=5)
-                redis_status = "healthy" if cache.get(key) == "ok" else "degraded"
-            except Exception:
-                redis_status = "down"
+        try:
+            key = "monitoring:infrastructure-probe"
+            cache.set(key, "ok", timeout=5)
+            cache_status = "healthy" if cache.get(key) == "ok" else "degraded"
+        except Exception:
+            cache_status = "down"
+        try:
+            from apps.core.models import DurableJob
+            pending_jobs = DurableJob.objects.filter(status="pending").count()
+            running_jobs = DurableJob.objects.filter(status="running").count()
+        except Exception:
+            pending_jobs = running_jobs = None
         return {
             "cpu": cpu, "memory": memory, "disk": disk_percent,
-            "database": database, "redis": redis_status,
+            "database": database, "database_cache": cache_status,
+            "pending_jobs": pending_jobs, "running_jobs": running_jobs,
             "network": None, "bandwidth": None, "threads": None,
             "processes": None, "docker": None, "workers": None,
             "background_jobs": None, "gpu": None, "temperature": None,

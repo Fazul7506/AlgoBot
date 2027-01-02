@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from datetime import timedelta
 
-from apps.core.job_queue import shared_task
+from apps.core.job_queue import job_task
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
@@ -15,7 +15,7 @@ from .telegram_runtime import TelegramPermanentError, TelegramTransientError, ma
 logger = logging.getLogger(__name__)
 
 
-@shared_task(bind=True, max_retries=0, name="apps.notifications.tasks.deliver_notification")
+@job_task(bind=True, max_retries=0, name="apps.notifications.tasks.deliver_notification")
 def deliver_notification(self, notification_id: int):
     notification = Notification.objects.select_related("user").filter(id=notification_id).first()
     if not notification or notification.status == "delivered":
@@ -97,7 +97,7 @@ def deliver_notification(self, notification_id: int):
         return {"status": "retrying", "notification_id": notification.id}
 
 
-@shared_task(name="apps.notifications.tasks.recover_stuck_notifications")
+@job_task(name="apps.notifications.tasks.recover_stuck_notifications")
 def recover_stuck_notifications():
     cutoff = timezone.now() - timedelta(minutes=10)
     stuck = Notification.objects.filter(
@@ -112,7 +112,7 @@ def recover_stuck_notifications():
     return {"recovered": len(ids)}
 
 
-@shared_task(name="apps.notifications.tasks.telegram_watchdog")
+@job_task(name="apps.notifications.tasks.telegram_watchdog")
 def telegram_watchdog():
     from .telegram_runtime import telegram_health
     health = telegram_health()

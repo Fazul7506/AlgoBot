@@ -1,23 +1,26 @@
-import logging
+"""Strategy tasks registered with AlgoBot's PostgreSQL durable job queue."""
 
-logger = logging.getLogger(__name__)
-
-try:
-    from apps.core.job_queue import app
-except Exception:
-    logger.warning("Strategy task Celery app import failed; falling back to synchronous task execution.", exc_info=True)
-    app=None
+from apps.core.job_queue import job_task
 from .scheduler import StrategyScheduler
 from .services import StrategyService, StrategyPerformanceService
 
-def _task(fn): return app.task(fn) if app else fn
-@_task
-def discover_strategies(): return len(StrategyService().sync_catalog())
-@_task
-def execute_strategies(schedule=None): return len(StrategyScheduler().tick(schedule))
-@_task
+
+@job_task
+def discover_strategies():
+    return len(StrategyService().sync_catalog())
+
+
+@job_task
+def execute_strategies(schedule=None):
+    return len(StrategyScheduler().tick(schedule))
+
+
+@job_task
 def calculate_strategy_performance(strategy_id):
     from .models import Strategy
     return StrategyPerformanceService().recalculate(Strategy.objects.get(id=strategy_id)).id
-@_task
-def optimize_strategy(strategy_id): return {'strategy_id': strategy_id, 'status': 'queued'}
+
+
+@job_task
+def optimize_strategy(strategy_id):
+    return {"strategy_id": strategy_id, "status": "queued"}
