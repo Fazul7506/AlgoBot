@@ -1,8 +1,8 @@
 """Move verified legacy R2 model artifacts into Supabase PostgreSQL.
 
-The command is idempotent. It verifies each R2 sidecar and model byte stream
-before committing the database copy and updating AIModel metadata. Source R2
-objects are deleted only after the database transaction succeeds.
+The command is idempotent. Each verified database copy and model-reference
+update commits before the R2 source is deleted. Failed source deletions remain
+tracked on AIModelArtifact and are retried on the next deployment.
 """
 from __future__ import annotations
 
@@ -19,19 +19,32 @@ from apps.ai_engine.models import AIModel, AIModelArtifact
 
 
 class Command(BaseCommand):
-    help = "Migrate verified legacy Cloudflare R2 model artifacts into PostgreSQL"
+    help = "Migrate verified legacy R2 model artifacts into PostgreSQL"
 
     def add_arguments(self, parser):
         parser.add_argument(
             "--delete-source",
             action="store_true",
-            help="Delete R2 objects only after their verified database copy is committed",
+            help="Delete R2 objects after their verified database copy and model references commit",
         )
         parser.add_argument(
             "--dry-run",
             action="store_true",
             help="Verify and count R2 artifacts without changing database or object storage",
         )
+
+    @staticmethod
+    def _parse_uri(uri, configured_bucket):
+        parsed = urlparse(str(uri))
+        bucket, key = parsed.netloc, parsed.path.lstrip("/")
+        if parsed.scheme != "r2" or not bucket or not key or bucket != configured_bucket:
+            raise ValueError("invalid or untrusted R2 artifact reference")
+        return bucket, key
+
+    @staticmethod
+    def _delete_source(client, bucket, key):
+        client.delete_object(Bucket=bucket, Key=key)
+        client.delete_object(Bucket=bucket, Key=f"{key}.json")
 
     def handle(self, *args, **options):
         candidates: dict[str, list[int]] = {}
@@ -40,7 +53,11 @@ class Command(BaseCommand):
             if uri.startswith("r2://"):
                 candidates.setdefault(uri, []).append(model.pk)
 
-        if not candidates:
+        pending_cleanup = list(
+            AIModelArtifact.objects.exclude(legacy_source_uri="")
+            .values_list("artifact_key", "legacy_source_uri")
+        )
+        if not candidates and (not options["delete_source"] or not pending_cleanup):
             self.stdout.write(self.style.SUCCESS("No legacy R2 model artifacts remain."))
             return
 
@@ -50,12 +67,12 @@ class Command(BaseCommand):
         configured_bucket = os.environ.get("CLOUDFLARE_R2_BUCKET", "").strip()
         signing_key = os.environ.get("AI_MODEL_SIGNING_KEY", "").strip()
         if not all((account, access, secret, configured_bucket, signing_key)):
-            raise CommandError("Legacy R2 artifacts exist but the migration credentials are incomplete.")
+            raise CommandError("Legacy R2 artifacts or cleanup records exist but migration credentials are incomplete.")
 
         try:
             import boto3
         except ImportError as exc:
-            raise CommandError("boto3 is required only for the one-time R2 migration.") from exc
+            raise CommandError("boto3 is required only for the one-time R2 artifact migration.") from exc
 
         client = boto3.client(
             "s3",
@@ -64,15 +81,25 @@ class Command(BaseCommand):
             aws_secret_access_key=secret,
             region_name="auto",
         )
+
+        if options["delete_source"] and not options["dry_run"]:
+            for artifact_key, source_uri in pending_cleanup:
+                try:
+                    bucket, key = self._parse_uri(source_uri, configured_bucket)
+                    self._delete_source(client, bucket, key)
+                    AIModelArtifact.objects.filter(
+                        artifact_key=artifact_key, legacy_source_uri=source_uri
+                    ).update(legacy_source_uri="")
+                except Exception as exc:
+                    raise CommandError(
+                        f"Could not finish legacy artifact cleanup for {artifact_key}: {type(exc).__name__}"
+                    ) from exc
+
         migrated = 0
         for uri, model_ids in candidates.items():
             model_id = model_ids[0]
-            parsed = urlparse(uri)
-            bucket, key = parsed.netloc, parsed.path.lstrip("/")
-            if not bucket or not key or bucket != configured_bucket:
-                raise CommandError(f"Model {model_id} has an invalid or untrusted R2 artifact reference.")
-
             try:
+                bucket, key = self._parse_uri(uri, configured_bucket)
                 manifest_response = client.get_object(Bucket=bucket, Key=f"{key}.json")
                 manifest = json.loads(manifest_response["Body"].read())
                 supplied_manifest_mac = str(manifest.get("manifest_hmac_sha256") or "")
@@ -114,6 +141,7 @@ class Command(BaseCommand):
                             "manifest": manifest,
                             "sha256": digest,
                             "content_size": len(payload),
+                            "legacy_source_uri": uri,
                         },
                     )
                     for related_model in AIModel.objects.filter(pk__in=model_ids).only("id", "metadata"):
@@ -123,11 +151,11 @@ class Command(BaseCommand):
                         related_model.metadata = metadata
                         related_model.save(update_fields=["metadata"])
 
-                # Never delete the source until the signed database copy and
-                # the model's new reference have committed successfully.
                 if options["delete_source"]:
-                    client.delete_object(Bucket=bucket, Key=key)
-                    client.delete_object(Bucket=bucket, Key=f"{key}.json")
+                    self._delete_source(client, bucket, key)
+                    AIModelArtifact.objects.filter(
+                        artifact_key=key, legacy_source_uri=uri
+                    ).update(legacy_source_uri="")
                 migrated += 1
                 self.stdout.write(f"Migrated model_id={model_id} bytes={len(payload)}")
             except Exception as exc:
