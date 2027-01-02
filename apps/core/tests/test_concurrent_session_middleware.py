@@ -29,7 +29,7 @@ class ConcurrentSessionMiddlewareTests(SimpleTestCase):
         self.assertNotIn(b"private authenticated content", response.content)
         self.assertIn(b'"code": "session_expired"', response.content)
         self.assertIn("sessionid", response.cookies)
-        self.assertEqual(response.cookies["sessionid"]["max-age"], "0")
+        self.assertEqual(response.cookies["sessionid"]["max-age"], 0)
 
     def test_browser_request_redirects_to_login_when_session_is_deleted_concurrently(self):
         request = self.factory.get("/auth/google/")
