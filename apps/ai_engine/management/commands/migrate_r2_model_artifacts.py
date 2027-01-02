@@ -34,12 +34,11 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        models = AIModel.objects.exclude(metadata__artifact__isnull=True).iterator()
-        candidates = []
-        for model in models:
+        candidates: dict[str, list[int]] = {}
+        for model in AIModel.objects.exclude(metadata__artifact__isnull=True).only("id", "metadata").iterator():
             uri = str((model.metadata or {}).get("artifact") or "")
             if uri.startswith("r2://"):
-                candidates.append((model.pk, uri))
+                candidates.setdefault(uri, []).append(model.pk)
 
         if not candidates:
             self.stdout.write(self.style.SUCCESS("No legacy R2 model artifacts remain."))
@@ -66,7 +65,8 @@ class Command(BaseCommand):
             region_name="auto",
         )
         migrated = 0
-        for model_id, uri in candidates:
+        for uri, model_ids in candidates.items():
+            model_id = model_ids[0]
             parsed = urlparse(uri)
             bucket, key = parsed.netloc, parsed.path.lstrip("/")
             if not bucket or not key or bucket != configured_bucket:
@@ -105,7 +105,6 @@ class Command(BaseCommand):
                     self.stdout.write(f"Verified model_id={model_id} bytes={len(payload)}")
                     continue
 
-                model = AIModel.objects.get(pk=model_id)
                 database_uri = f"db://algobot-models/{key}"
                 with transaction.atomic():
                     AIModelArtifact.objects.update_or_create(
@@ -117,11 +116,12 @@ class Command(BaseCommand):
                             "content_size": len(payload),
                         },
                     )
-                    metadata = dict(model.metadata or {})
-                    metadata["artifact"] = database_uri
-                    metadata["artifact_metadata"] = database_uri
-                    model.metadata = metadata
-                    model.save(update_fields=["metadata"])
+                    for related_model in AIModel.objects.filter(pk__in=model_ids).only("id", "metadata"):
+                        metadata = dict(related_model.metadata or {})
+                        metadata["artifact"] = database_uri
+                        metadata["artifact_metadata"] = database_uri
+                        related_model.metadata = metadata
+                        related_model.save(update_fields=["metadata"])
 
                 # Never delete the source until the signed database copy and
                 # the model's new reference have committed successfully.
@@ -136,5 +136,5 @@ class Command(BaseCommand):
                 ) from exc
 
         self.stdout.write(self.style.SUCCESS(
-            f"Verified and migrated {migrated} of {len(candidates)} legacy model artifact(s)."
+            f"Verified and migrated {migrated} of {len(candidates)} unique legacy model artifact(s)."
         ))
