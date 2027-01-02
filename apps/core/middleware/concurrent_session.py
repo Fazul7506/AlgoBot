@@ -29,7 +29,7 @@ class ConcurrentSessionMiddleware(SessionMiddleware):
                 "browser_session_invalidated_during_request",
                 extra={"path": request.path_info, "method": request.method},
             )
-            if request.path_info.startswith("/api/"):
+            if request.path_info.startswith(("/api/", "/analysis/")):
                 interrupted = JsonResponse(
                     {
                         "status": "error",
