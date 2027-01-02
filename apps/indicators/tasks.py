@@ -1,25 +1,25 @@
 from apps.core.job_queue import job_task
 
-@ app.task
+@job_task
 def recalculate_indicators(symbol,timeframe,candles):
     from .services import IndicatorService
     return IndicatorService().calculate_indicators(symbol,timeframe,candles)
 
-@ app.task
+@job_task
 def scan_patterns(symbol,timeframe,candles):
     from apps.analysis.patterns import PatternRecognitionService
     return PatternRecognitionService().detect(symbol,timeframe,candles)
 
-@ app.task
+@job_task
 def update_trends(symbol,timeframe,candles):
     from apps.analysis.trend import TrendAnalysisService
     return TrendAnalysisService().analyze(symbol,timeframe,candles)
 
-@ app.task
+@job_task
 def refresh_indicator_cache():
     return True
 
-@ app.task
+@job_task
 def generate_historical_analysis(symbol,timeframe,candles):
     from apps.analysis.services import AnalysisService
     return AnalysisService().analyze(symbol,timeframe,candles)
