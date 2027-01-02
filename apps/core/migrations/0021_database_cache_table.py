@@ -16,7 +16,7 @@ def create_database_cache_table(apps, schema_editor):
 
 def drop_database_cache_table(apps, schema_editor):
     schema_editor.execute(
-        f"DROP TABLE IF EXISTS {schema_editor.quote_name(CACHE_TABLE)}"
+        f"DROP TABLE IF EXISTS {schema_editor.connection.ops.quote_name(CACHE_TABLE)}"
     )
 
 
