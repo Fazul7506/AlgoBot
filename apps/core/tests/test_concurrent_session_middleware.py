@@ -31,6 +31,20 @@ class ConcurrentSessionMiddlewareTests(SimpleTestCase):
         self.assertIn("sessionid", response.cookies)
         self.assertEqual(response.cookies["sessionid"]["max-age"], 0)
 
+    def test_analysis_json_request_returns_unauthorized_when_session_is_deleted_concurrently(self):
+        request = self.factory.get("/analysis/account-context/")
+        original = HttpResponse("private authenticated content", status=200)
+        with patch.object(
+            SessionMiddleware,
+            "process_response",
+            side_effect=SessionInterrupted("session was deleted"),
+        ):
+            response = self.middleware.process_response(request, original)
+
+        self.assertEqual(response.status_code, 401)
+        self.assertNotIn(b"private authenticated content", response.content)
+        self.assertIn(b'"code": "session_expired"', response.content)
+
     def test_browser_request_redirects_to_login_when_session_is_deleted_concurrently(self):
         request = self.factory.get("/auth/google/")
         original = HttpResponse("private authenticated content", status=200)
