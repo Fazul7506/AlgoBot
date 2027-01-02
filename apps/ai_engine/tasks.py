@@ -521,3 +521,20 @@ def run_manual_training(self, job_id, user_id, symbol=None, timeframe="M1", min_
         raise
     finally:
         close_old_connections()
+
+
+@job_task(name="apps.ai_engine.tasks.migrate_legacy_r2_model_artifacts")
+def migrate_legacy_r2_model_artifacts():
+    """Move any remaining verified legacy R2 artifacts into the existing database."""
+    from django.core.management import call_command
+    from apps.ai_engine.models import AIModel, AIModelArtifact
+
+    has_legacy_models = any(
+        str((metadata or {}).get("artifact") or "").startswith("r2://")
+        for metadata in AIModel.objects.values_list("metadata", flat=True).iterator()
+    )
+    has_pending_cleanup = AIModelArtifact.objects.exclude(legacy_source_uri="").exists()
+    if not has_legacy_models and not has_pending_cleanup:
+        return {"status": "complete", "migrated": 0}
+    call_command("migrate_r2_model_artifacts", "--delete-source")
+    return {"status": "complete", "migrated": True}
