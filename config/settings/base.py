@@ -52,7 +52,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware", "whitenoise.middleware.WhiteNoiseMiddleware",
     "corsheaders.middleware.CorsMiddleware", "django.middleware.common.CommonMiddleware", "apps.health.middleware.SensitivePathGuardMiddleware",
-    "django.contrib.sessions.middleware.SessionMiddleware", "apps.core.middleware.csrf.APIAwareCsrfViewMiddleware",
+    "apps.core.middleware.concurrent_session.ConcurrentSessionMiddleware", "apps.core.middleware.csrf.APIAwareCsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware", "apps.core.middleware.mission_control.MissionControlRequestLoggingMiddleware", "apps.core.middleware.two_factor_enforcement.TwoFactorEnforcementMiddleware", "apps.core.middleware.broker_onboarding.BrokerOnboardingMiddleware", "apps.developer.middleware.DeveloperAPIMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware", "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "apps.core.middleware.activity_middleware.ActivityMiddleware", "apps.core.middleware.plan_entitlement_middleware.PlanEntitlementMiddleware",
