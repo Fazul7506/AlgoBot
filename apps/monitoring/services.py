@@ -175,7 +175,6 @@ class InfrastructureMonitoringService:
 
     def snapshot(self):
         import shutil
-        from django.conf import settings
         from django.db import connection
         from django.core.cache import cache
 
