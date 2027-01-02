@@ -11,7 +11,7 @@ from apps.core.job_queue import job_task
 
 
 def _task(fn):
-    return app.task(fn)
+    return job_task(fn)
 
 
 def _strategy_confidence(result):
