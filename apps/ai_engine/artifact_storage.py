@@ -129,6 +129,98 @@ def upload_model_artifacts(
     }
 
 
+def _download_legacy_r2_artifact(
+    uri: str,
+    expected_features: list[str] | tuple[str, ...],
+) -> str:
+    """Read a legacy R2 artifact safely while the one-time migration runs."""
+    parsed = urlparse(str(uri))
+    account = os.environ.get("CLOUDFLARE_R2_ACCOUNT_ID", "").strip()
+    access = os.environ.get("CLOUDFLARE_R2_ACCESS_KEY_ID", "").strip()
+    secret = os.environ.get("CLOUDFLARE_R2_SECRET_ACCESS_KEY", "").strip()
+    configured_bucket = os.environ.get("CLOUDFLARE_R2_BUCKET", "").strip()
+    signing_key = _signing_key()
+    if parsed.scheme != "r2" or not parsed.netloc or not parsed.path.strip("/"):
+        raise ValueError("Legacy model artifact reference is not a valid r2:// URI")
+    if not all((account, access, secret, configured_bucket)):
+        raise RuntimeError("Legacy R2 model artifact exists but its migration credentials are unavailable")
+    if parsed.netloc != configured_bucket:
+        raise ValueError("Legacy model artifact bucket does not match the configured trusted bucket")
+    try:
+        import boto3
+    except ImportError as exc:
+        raise RuntimeError("boto3 is required only while legacy R2 model artifacts remain") from exc
+
+    client = boto3.client(
+        "s3",
+        endpoint_url=f"https://{account}.r2.cloudflarestorage.com",
+        aws_access_key_id=access,
+        aws_secret_access_key=secret,
+        region_name="auto",
+    )
+    key = parsed.path.lstrip("/")
+    sidecar_response = client.get_object(Bucket=configured_bucket, Key=f"{key}.json")
+    sidecar = json.loads(sidecar_response["Body"].read())
+    supplied_manifest_mac = str(sidecar.pop("manifest_hmac_sha256", ""))
+    manifest_bytes = json.dumps(
+        sidecar, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    expected_manifest_mac = hmac.new(
+        signing_key.encode("utf-8"), manifest_bytes, hashlib.sha256
+    ).hexdigest()
+    if not hmac.compare_digest(supplied_manifest_mac, expected_manifest_mac):
+        raise ValueError("Legacy model artifact metadata manifest HMAC verification failed")
+    if sidecar.get("artifact_key") != key:
+        raise ValueError("Legacy model artifact key does not match its signed manifest")
+
+    expected_schema = schema_document(expected_features)
+    expected_schema_hash = hashlib.sha256(
+        json.dumps(expected_schema, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    actual_schema_hash = hashlib.sha256(
+        json.dumps(sidecar.get("feature_schema", {}), sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    if not hmac.compare_digest(expected_schema_hash, actual_schema_hash):
+        raise ValueError("Model feature schema does not match the live inference feature contract")
+
+    handle = tempfile.NamedTemporaryFile(
+        prefix="algobot-verified-legacy-model-", suffix=".joblib", delete=False
+    )
+    temp_path = Path(handle.name)
+    digest = hashlib.sha256()
+    mac = hmac.new(signing_key.encode("utf-8"), digestmod=hashlib.sha256)
+    body = None
+    try:
+        response = client.get_object(Bucket=configured_bucket, Key=key)
+        body = response["Body"]
+        with handle:
+            for chunk in iter(lambda: body.read(CHUNK_SIZE), b""):
+                digest.update(chunk)
+                mac.update(chunk)
+                handle.write(chunk)
+            handle.flush()
+        if not hmac.compare_digest(digest.hexdigest(), str(sidecar.get("sha256", ""))):
+            raise ValueError("Legacy model artifact SHA-256 verification failed")
+        if not hmac.compare_digest(mac.hexdigest(), str(sidecar.get("hmac_sha256", ""))):
+            raise ValueError("Legacy model artifact HMAC verification failed")
+        installed = package_versions()
+        recorded = sidecar.get("packages", {})
+        for package in TRACKED_PACKAGES:
+            trained_version = recorded.get(package)
+            if trained_version not in (None, "not-installed") and installed.get(package) != trained_version:
+                raise RuntimeError(
+                    f"Model dependency mismatch for {package}: "
+                    f"trained={trained_version}, runtime={installed.get(package)}"
+                )
+        return str(temp_path)
+    except Exception:
+        temp_path.unlink(missing_ok=True)
+        raise
+    finally:
+        if body is not None:
+            body.close()
+
+
 def download_verified_artifact(
     uri: str,
     expected_features: list[str] | tuple[str, ...],
@@ -136,6 +228,8 @@ def download_verified_artifact(
     from .models import AIModelArtifact
 
     parsed = urlparse(str(uri))
+    if parsed.scheme == "r2":
+        return _download_legacy_r2_artifact(uri, expected_features)
     if parsed.scheme != ARTIFACT_SCHEME or parsed.netloc != ARTIFACT_NAMESPACE or not parsed.path.strip("/"):
         raise ValueError("Model artifact reference is not a valid database artifact URI")
     key = parsed.path.lstrip("/")
