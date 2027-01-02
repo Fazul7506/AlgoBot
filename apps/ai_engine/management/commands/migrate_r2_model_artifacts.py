@@ -28,6 +28,11 @@ class Command(BaseCommand):
             help="Delete R2 objects after their verified database copy and model references commit",
         )
         parser.add_argument(
+            "--delete-bucket",
+            action="store_true",
+            help="Delete the dedicated model-artifact bucket after all model objects are migrated",
+        )
+        parser.add_argument(
             "--dry-run",
             action="store_true",
             help="Verify and count R2 artifacts without changing database or object storage",
@@ -46,6 +51,55 @@ class Command(BaseCommand):
         client.delete_object(Bucket=bucket, Key=key)
         client.delete_object(Bucket=bucket, Key=f"{key}.json")
 
+    def _purge_model_bucket(self, client, bucket):
+        prefix = os.environ.get("AI_MODEL_PREFIX", "algobot/models").strip("/")
+        model_keys = []
+        unrelated_count = 0
+        try:
+            paginator = client.get_paginator("list_objects_v2")
+            for page in paginator.paginate(Bucket=bucket):
+                for item in page.get("Contents", []):
+                    key = item["Key"]
+                    if key == prefix or key.startswith(f"{prefix}/"):
+                        model_keys.append(key)
+                    else:
+                        unrelated_count += 1
+        except Exception as exc:
+            code = getattr(exc, "response", {}).get("Error", {}).get("Code")
+            if code in {"NoSuchBucket", "404", "NotFound"}:
+                return {"bucket_deleted": True, "deleted_objects": 0, "already_absent": True}
+            raise
+
+        if unrelated_count:
+            self.stderr.write(
+                f"Preserved R2 bucket: {unrelated_count} object(s) exist outside the AlgoBot model prefix."
+            )
+            return {
+                "bucket_deleted": False,
+                "deleted_objects": 0,
+                "unrelated_objects": unrelated_count,
+            }
+
+        deleted = 0
+        for offset in range(0, len(model_keys), 1000):
+            batch = model_keys[offset : offset + 1000]
+            if not batch:
+                continue
+            response = client.delete_objects(
+                Bucket=bucket,
+                Delete={"Objects": [{"Key": key} for key in batch], "Quiet": True},
+            )
+            errors = response.get("Errors", [])
+            if errors:
+                raise RuntimeError(f"R2 returned {len(errors)} object deletion error(s)")
+            deleted += len(batch)
+
+        remaining = client.list_objects_v2(Bucket=bucket, MaxKeys=1).get("Contents", [])
+        if remaining:
+            raise RuntimeError("R2 model-artifact bucket is not empty after cleanup")
+        client.delete_bucket(Bucket=bucket)
+        return {"bucket_deleted": True, "deleted_objects": deleted}
+
     def handle(self, *args, **options):
         candidates: dict[str, list[int]] = {}
         for model in AIModel.objects.exclude(metadata__artifact__isnull=True).only("id", "metadata").iterator():
@@ -57,7 +111,7 @@ class Command(BaseCommand):
             AIModelArtifact.objects.exclude(legacy_source_uri="")
             .values_list("artifact_key", "legacy_source_uri")
         )
-        if not candidates and (not options["delete_source"] or not pending_cleanup):
+        if not candidates and (not options["delete_source"] or not pending_cleanup) and not options["delete_bucket"]:
             self.stdout.write(self.style.SUCCESS("No legacy R2 model artifacts remain."))
             return
 
@@ -162,6 +216,19 @@ class Command(BaseCommand):
                 raise CommandError(
                     f"Migration stopped at model_id={model_id}: {type(exc).__name__}: {exc}"
                 ) from exc
+
+        if options["delete_bucket"]:
+            remaining_model_refs = any(
+                str((metadata or {}).get("artifact") or "").startswith("r2://")
+                for metadata in AIModel.objects.values_list("metadata", flat=True).iterator()
+            )
+            pending_cleanup_exists = AIModelArtifact.objects.exclude(legacy_source_uri="").exists()
+            if remaining_model_refs or pending_cleanup_exists:
+                raise CommandError("R2 bucket deletion blocked while legacy model references or cleanup records remain.")
+            if not options["delete_source"]:
+                raise CommandError("--delete-bucket requires --delete-source.")
+            result = self._purge_model_bucket(client, configured_bucket)
+            self.stdout.write(f"Legacy R2 bucket cleanup result: {result}")
 
         self.stdout.write(self.style.SUCCESS(
             f"Verified and migrated {migrated} of {len(candidates)} unique legacy model artifact(s)."
