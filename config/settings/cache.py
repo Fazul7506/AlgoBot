@@ -10,7 +10,6 @@ import os
 import sys
 from pathlib import Path
 
-from .base import BASE_DIR
 from .utils import env_bool
 
 DJANGO_TESTING = (
