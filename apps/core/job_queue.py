@@ -69,17 +69,15 @@ class RegisteredTask:
         return job
 
 
-class TaskApplication:
-    def task(self, *decorator_args, **decorator_kwargs):
-        if decorator_args and callable(decorator_args[0]) and len(decorator_args) == 1 and not decorator_kwargs:
-            return RegisteredTask(decorator_args[0])
-        def decorate(fn):
-            return RegisteredTask(fn, **decorator_kwargs)
-        return decorate
+def job_task(*decorator_args, **decorator_kwargs):
+    """Register a callable with the PostgreSQL DurableJob runtime."""
+    if decorator_args and callable(decorator_args[0]) and len(decorator_args) == 1 and not decorator_kwargs:
+        return RegisteredTask(decorator_args[0])
 
+    def decorate(fn):
+        return RegisteredTask(fn, **decorator_kwargs)
 
-app = TaskApplication()
-shared_task = app.task
+    return decorate
 
 
 def load_task(task_name):
