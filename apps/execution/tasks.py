@@ -4,7 +4,7 @@ import asyncio
 import logging
 from functools import wraps
 
-from apps.core.job_queue import shared_task
+from apps.core.job_queue import job_task
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 
 
-@shared_task(name="apps.execution.process_execution_queue")
+@job_task(name="apps.execution.process_execution_queue")
 def process_execution_queue(batch_size=10):
     """Claim queued orders and execute them once at the broker boundary."""
     now = timezone.now()
@@ -116,6 +116,6 @@ def process_execution_queue(batch_size=10):
     return {"processed": processed, "succeeded": succeeded, "failed": failed, "uncertain": uncertain}
 
 
-@shared_task
+@job_task
 def retry_failed_orders():
     return process_execution_queue()
