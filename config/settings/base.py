@@ -51,7 +51,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware", "whitenoise.middleware.WhiteNoiseMiddleware",
-    "corsheaders.middleware.CorsMiddleware", "django.middleware.common.CommonMiddleware", "apps.health.middleware.SensitivePathGuardMiddleware", "apps.core.middleware.cloudflare_challenge.CloudflareChallengeQueryMiddleware",
+    "corsheaders.middleware.CorsMiddleware", "django.middleware.common.CommonMiddleware", "apps.health.middleware.SensitivePathGuardMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware", "apps.core.middleware.csrf.APIAwareCsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware", "apps.core.middleware.mission_control.MissionControlRequestLoggingMiddleware", "apps.core.middleware.two_factor_enforcement.TwoFactorEnforcementMiddleware", "apps.core.middleware.broker_onboarding.BrokerOnboardingMiddleware", "apps.developer.middleware.DeveloperAPIMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware", "django.middleware.clickjacking.XFrameOptionsMiddleware",
@@ -116,45 +116,23 @@ from config.settings.security import *  # noqa: E402,F403
 from config.settings.logging import *  # noqa: E402,F403
 from config.settings.payment import *  # noqa: E402,F403
 
-# Keep authenticated browser sessions in the shared Redis cache while retaining
-# Django's database fallback and durable session records. This prevents every
-# authenticated request from needing a fresh PostgreSQL session lookup.
-SESSION_ENGINE = (
-    os.getenv("SESSION_ENGINE", "").strip()
-    or (
-        "django.contrib.sessions.backends.cached_db"
-        if USE_REDIS
-        else "django.contrib.sessions.backends.db"
-    )
-)
+# Browser sessions are durable PostgreSQL records. No external cache is required.
+SESSION_ENGINE = "django.contrib.sessions.backends.db"
 SESSION_CACHE_ALIAS = "default"
 
 ROOT_URLCONF = "deriv_platform.urls"
 WSGI_APPLICATION = "deriv_platform.wsgi.application"
 ASGI_APPLICATION = "deriv_platform.asgi.application"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
-# channels_redis otherwise uses redis-py's default async pool ceiling, which is
-# far too large for a shared hosted Redis account. Bound each ASGI process's
-# channel-layer pool independently from the synchronous Django pools.
-try:
-    REDIS_CHANNEL_MAX_CONNECTIONS = max(1, int(os.getenv("REDIS_CHANNEL_MAX_CONNECTIONS", "2")))
-except (TypeError, ValueError):
-    REDIS_CHANNEL_MAX_CONNECTIONS = 2
 
+# The current Render deployment runs a single ASGI service. Channels events
+# stay in-process; durable cross-process work and state live in PostgreSQL.
 CHANNEL_LAYERS = {
     "default": {
-        "BACKEND": "channels_redis.core.RedisChannelLayer" if USE_REDIS else "channels.layers.InMemoryChannelLayer",
-        **(
-            {
-                "CONFIG": {
-                    "hosts": [{"address": REDIS_URL, "max_connections": REDIS_CHANNEL_MAX_CONNECTIONS}],
-                }
-            }
-            if USE_REDIS
-            else {}
-        ),
+        "BACKEND": "channels.layers.InMemoryChannelLayer",
     }
 }
+
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
